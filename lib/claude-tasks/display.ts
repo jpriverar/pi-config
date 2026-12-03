@@ -84,7 +84,12 @@ export function createSessionDisplay(
   return {
     activate: (sessionId: string, restart = false) =>
       locked(sessionId, async (state) => {
-        if (state && state.generation > startedAt) return;
+        if (
+          state &&
+          (state.generation > startedAt ||
+            (state.ended && state.observedAt >= startedAt))
+        )
+          return;
         if (state?.sessionId === sessionId && !state.ended && !restart) return;
         await writePrivateJson(path, {
           sessionId,

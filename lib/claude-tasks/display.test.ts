@@ -128,3 +128,38 @@ test("an older context read cannot overwrite a newer read in the same generation
   await pending;
   assert.deepEqual(f.reports, ["start:publish", "latest:publish"]);
 });
+
+for (const hookEvent of ["SessionStart", "UserPromptSubmit"]) {
+  test(
+    "delayed " + hookEvent + " cannot reactivate an ended generation",
+    async (t) => {
+      const f = await setup(t);
+      const running = await f.runtime("running");
+      await handleHook(
+        { hook_event_name: "SessionStart", session_id: "session" },
+        running,
+      );
+      const delayed = await f.runtime("delayed");
+      const ending = await f.runtime("ending");
+      await handleHook(
+        { hook_event_name: "SessionEnd", session_id: "session" },
+        ending,
+      );
+      await handleHook(
+        { hook_event_name: hookEvent, session_id: "session" },
+        delayed,
+      );
+      assert.deepEqual(f.reports, ["running:publish", "ending:clear"]);
+      const resumed = await f.runtime("resumed");
+      await handleHook(
+        { hook_event_name: "SessionStart", session_id: "session" },
+        resumed,
+      );
+      assert.deepEqual(f.reports, [
+        "running:publish",
+        "ending:clear",
+        "resumed:publish",
+      ]);
+    },
+  );
+}

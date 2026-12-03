@@ -118,6 +118,7 @@ release or hand off any Claude-owned work before retiring its conversation.
 npm run test:file -- lib/claude-tasks/*.test.ts tests/claude-tasks-packaging.test.ts
 CLAUDE_TASKS_REAL_BEADS_TEST=1 npm run test:file -- tests/claude-tasks-integration.test.ts
 CLAUDE_TASKS_POST_HOOK_TEST=1 npm run test:file -- tests/claude-tasks-post-hook-native.test.ts
+CLAUDE_TASKS_BUILT_NATIVE_TEST=1 npm run test:file -- tests/claude-tasks-built-native.test.ts
 ```
 
 The real-Beads test uses disposable stores/repositories. Native Claude/Gateway
