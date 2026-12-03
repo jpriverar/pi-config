@@ -1163,12 +1163,27 @@ export class TaskLifecycleService {
       );
     }
     const repository = identityListing.repositories[0].name;
-    const pending = lifecycle.resources.find(
+    const completed = lifecycle.resources.find(
       (resource) =>
-        resource.cleanupState === "acquiring" &&
-        resource.repository === repository &&
-        sameBranch(resource.branch, request.branch),
+        resource.operationId === operationId &&
+        resource.cleanupState === "active",
     );
+    if (
+      completed &&
+      (completed.repository !== repository ||
+        !sameBranch(completed.branch, request.branch))
+    )
+      throw new Error(
+        `worktree operation ${operationId} has a different resource binding`,
+      );
+    const pending =
+      completed ??
+      lifecycle.resources.find(
+        (resource) =>
+          resource.cleanupState === "acquiring" &&
+          resource.repository === repository &&
+          sameBranch(resource.branch, request.branch),
+      );
     await this.assertHealthyAssociations(lifecycle, pool, pending?.claimId);
 
     if (pending !== undefined) {
@@ -1255,13 +1270,15 @@ export class TaskLifecycleService {
         `ambiguous worktree association for claim ${prepared.claimId}`,
       );
     }
+    const current = this.writableLifecycle(
+      await this.deps.store.show(request.taskId),
+    );
+    const resource = current.resources.find(
+      (candidate) => candidate.claimId === prepared.claimId,
+    );
+    if (!resource)
+      throw new Error(`unknown worktree claim ${prepared.claimId}`);
     if (matches.length === 1) {
-      const current = this.writableLifecycle(
-        await this.deps.store.show(request.taskId),
-      );
-      const resource = current.resources.find(
-        (candidate) => candidate.claimId === prepared.claimId,
-      )!;
       assertValidAssociation(resource, matches[0]);
       return this.finishWorktreeAcquire(
         request.taskId,
@@ -1273,6 +1290,10 @@ export class TaskLifecycleService {
         matches[0],
       );
     }
+    if (resource.cleanupState !== "acquiring")
+      throw new Error(
+        `completed worktree claim ${prepared.claimId} is missing; inspect it before recovery`,
+      );
     const acquired = await pool.acquire(
       {
         repository: prepared.repository,
@@ -1387,6 +1408,31 @@ export class TaskLifecycleService {
   ): Promise<LifecycleIssue> {
     const pool = this.requirePool();
     const before = this.writableLifecycle(await this.deps.store.show(taskId));
+    if (
+      before.resources.some(
+        (resource) =>
+          resource.claimId === claimId &&
+          resource.cleanupState === "released" &&
+          resource.operationId === operationId,
+      )
+    ) {
+      return this.deps.store.mutate(taskId, owner, (issue) => {
+        const latest = this.writableLifecycle(issue);
+        requireResourceOwnerSession(taskId, latest, expectedSessionId);
+        if (
+          !latest.resources.some(
+            (resource) =>
+              resource.claimId === claimId &&
+              resource.cleanupState === "released" &&
+              resource.operationId === operationId,
+          )
+        )
+          throw new Error(
+            `worktree release binding changed for claim ${claimId}`,
+          );
+        return null;
+      });
+    }
     const wasPending = before.resources.some(
       (resource) =>
         resource.claimId === claimId &&
@@ -1541,6 +1587,16 @@ export class TaskLifecycleService {
     return this.deps.store.mutate(taskId, owner, (issue) => {
       const latest = this.writableLifecycle(issue);
       requireResourceOwnerSession(taskId, latest, expectedSessionId);
+      const completed = latest.resources.find(
+        (resource) =>
+          resource.claimId === claimId &&
+          resource.operationId === operationId &&
+          resource.cleanupState === "active",
+      );
+      if (completed) {
+        assertValidAssociation(completed, observation);
+        return null;
+      }
       const next = completeWorktreeAcquire(latest, {
         operationId,
         claimId,
