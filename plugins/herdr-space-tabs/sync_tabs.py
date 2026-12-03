@@ -54,9 +54,12 @@ def owned_task_labels(snapshot, workspaces, tabs):
                 or not isinstance(tab_id, str) or tab_id not in tabs
                 or tabs[tab_id]["workspace_id"] != workspace_id):
             raise ValueError("snapshot pane has invalid workspace or tab")
-        if pane.get("agent") != "pi":
-            continue
         data = pane.get("tokens")
+        if pane.get("agent") == "claude":
+            if not isinstance(data, dict) or data.get("task_lifecycle_source") != "jp:claude-tasks":
+                continue
+        elif pane.get("agent") != "pi":
+            continue
         if not isinstance(data, dict):
             unavailable.add(workspace_id)
             continue

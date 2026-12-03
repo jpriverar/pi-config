@@ -1,0 +1,78 @@
+import assert from "node:assert/strict";
+import {
+  mkdtemp,
+  mkdir,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test, { type TestContext } from "node:test";
+import { createClaudeRuntime } from "./runtime.js";
+
+async function setup(t: TestContext) {
+  const root = await mkdtemp(join(tmpdir(), "claude-runtime-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const store = join(root, "store");
+  await mkdir(store);
+  const lifecycleConfigPath = join(root, "lifecycle.json");
+  const policy = {
+    version: 1,
+    lifecycleWriteVersion: 2,
+    executionTimeoutMs: 60000,
+    activityWriteIntervalMs: 1000,
+    sessionReconcileLimit: 10,
+    sessionPrCheckLimit: 5,
+    prPollIntervalMs: 1000,
+    maxBackoffMs: 60000,
+    warningErrorCount: 3,
+  };
+  await writeFile(lifecycleConfigPath, JSON.stringify(policy));
+  const poolConfigPath = join(root, "pool.json");
+  await writeFile(poolConfigPath, "{}");
+  const config = {
+    version: 1,
+    store,
+    lifecycleConfigPath,
+    poolConfigPath,
+    receiptDirectory: join(root, "receipts"),
+  };
+  const path = join(root, "config.json");
+  await writeFile(path, JSON.stringify(config));
+  return { root, path, config, policy };
+}
+
+test("runtime uses the explicit v2 policy and canonical store without modifying config", async (t) => {
+  const f = await setup(t);
+  const alias = join(f.root, "alias");
+  await symlink(f.config.store, alias);
+  await writeFile(f.path, JSON.stringify({ ...f.config, store: alias }));
+  const before = await readFile(f.path, "utf8");
+  const runtime = await createClaudeRuntime(f.path);
+  assert.equal(runtime.operations.lifecycleVersion, 2);
+  assert.equal(runtime.storePath, await realpath(f.config.store));
+  assert.match(runtime.policyHash, /^[a-f0-9]{64}$/);
+  assert.equal(await readFile(f.path, "utf8"), before);
+});
+
+test("a policy change creates a different binding instead of silently using v1 defaults", async (t) => {
+  const f = await setup(t);
+  const before = await createClaudeRuntime(f.path);
+  await writeFile(
+    f.config.lifecycleConfigPath,
+    JSON.stringify({ ...f.policy, lifecycleWriteVersion: 1 }),
+  );
+  const after = await createClaudeRuntime(f.path);
+  assert.equal(after.operations.lifecycleVersion, 1);
+  assert.notEqual(after.policyHash, before.policyHash);
+});
+
+test("missing explicit lifecycle policy is refused rather than inferred from cwd", async (t) => {
+  const f = await setup(t);
+  const { lifecycleConfigPath: _, ...incomplete } = f.config;
+  await writeFile(f.path, JSON.stringify(incomplete));
+  await assert.rejects(createClaudeRuntime(f.path), /lifecycleConfigPath/);
+});

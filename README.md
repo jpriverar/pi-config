@@ -4,6 +4,15 @@ JP's personal Pi configuration, published for discovery and exploration. This
 project is experimental and unsupported; it is not a stable product or a
 supported distribution.
 
+## Claude Code task integration
+
+The optional [task lifecycle plugin](plugins/claude-tasks/README.md) gives Claude
+Code access to the same Beads tasks, catalog and managed worktrees, with
+conversation-bound ownership and Herdr task/project/area display. Pi remains
+native and the existing Work Management daemon remains the synchronization path.
+Build with `npm run build:claude-tasks`; installation is explicit and does not
+migrate task data or change the selected lifecycle policy.
+
 ## Personal macOS bootstrap
 
 Homebrew is the only prerequisite.

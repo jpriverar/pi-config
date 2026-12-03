@@ -95,6 +95,16 @@ test("missing and expired hook receipts fail closed", async (t) => {
   await assert.rejects(f.store.consume(request), /expired invocation receipt/);
 });
 
+test("new invocations retire expired receipts without removing unrelated files", async (t) => {
+  const f = await fixture(t);
+  await f.store.issue(request, identity);
+  await writeFile(join(f.directory, "keep.txt"), "unrelated");
+  f.advance(300_001);
+  await f.store.issue({ ...request, requestId: "request-two" }, identity);
+  await assert.rejects(f.store.consume(request), /missing invocation receipt/);
+  assert.ok((await readdir(f.directory)).includes("keep.txt"));
+});
+
 test("parallel consumers from independent store instances produce one winner", async (t) => {
   const f = await fixture(t);
   await f.store.issue(request, identity);

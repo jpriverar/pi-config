@@ -1,0 +1,5 @@
+{
+  "name": "task-lifecycle",
+  "version": "0.1.0",
+  "description": "Use the existing Beads task lifecycle, catalog, managed worktrees and Herdr task display from Claude Code."
+}

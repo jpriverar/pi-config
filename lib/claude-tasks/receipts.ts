@@ -1,6 +1,13 @@
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { lstat, mkdir, open, writeFile } from "node:fs/promises";
+import {
+  lstat,
+  mkdir,
+  open,
+  opendir,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
 import { hostname } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -91,9 +98,11 @@ export function createReceiptStore(options: {
     return join(options.directory, hash(requestId) + ".json");
   }
 
-  async function read(requestId: string) {
+  const read = (requestId: string) => readPath(path(requestId), requestId);
+
+  async function readPath(filePath: string, requestId: string) {
     const handle = await open(
-      path(requestId),
+      filePath,
       constants.O_RDWR | constants.O_NOFOLLOW,
     ).catch((error: unknown) => {
       if (errorCode(error) === "ENOENT") return null;
@@ -112,12 +121,40 @@ export function createReceiptStore(options: {
       )
         throw new Error(`unsafe invocation receipt ${requestId}`);
       const raw: unknown = JSON.parse(await handle.readFile("utf8"));
-      if (!isReceipt(raw) || raw.binding.requestId !== requestId)
+      if (!isReceipt(raw) || path(raw.binding.requestId) !== filePath)
         throw new Error(`invalid invocation receipt ${requestId}`);
       return { handle, receipt: raw };
     } catch (error) {
       await handle.close();
       throw error;
+    }
+  }
+
+  async function pruneExpired(currentId: string): Promise<void> {
+    let examined = 0;
+    for await (const entry of await opendir(options.directory)) {
+      if (!entry.isFile() || !/^[a-f0-9]{64}\.json$/.test(entry.name)) continue;
+      if (++examined > 64) break;
+      let stored;
+      try {
+        stored = await readPath(
+          join(options.directory, entry.name),
+          entry.name,
+        );
+      } catch {
+        continue;
+      }
+      if (!stored) continue;
+      try {
+        const binding = stored.receipt.binding;
+        if (
+          binding.requestId !== currentId &&
+          now() - binding.issuedAt > TTL_MS
+        )
+          await unlink(path(binding.requestId));
+      } finally {
+        await stored.handle.close();
+      }
     }
   }
 
@@ -129,6 +166,7 @@ export function createReceiptStore(options: {
       const expected = fingerprint(request);
       validateIdentity(identity);
       await locked(async () => {
+        await pruneExpired(request.requestId);
         const existing = await read(request.requestId);
         if (existing) {
           try {
