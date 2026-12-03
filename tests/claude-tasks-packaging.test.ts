@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdtemp,
+  mkdir,
+  readFile,
+  readdir,
+  rm,
+  writeFile,
+} from "node:fs/promises";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -28,6 +37,7 @@ test("packaged plugin runs outside the checkout without node_modules", async (t)
     await readFile(join(built.pluginRoot, "hooks/hooks.json"), "utf8"),
   );
   assert.ok(hooks.hooks.PreToolUse);
+  assert.ok(hooks.hooks.PostToolUse);
   assert.ok(hooks.hooks.SessionStart);
   const store = join(root, "store");
   await mkdir(store);
@@ -56,7 +66,7 @@ test("packaged plugin runs outside the checkout without node_modules", async (t)
       store,
       lifecycleConfigPath: policy,
       poolConfigPath: pool,
-      receiptDirectory: join(root, "receipts"),
+      stateDirectory: join(root, "state"),
     }),
   );
   const result = await exec(
@@ -65,6 +75,52 @@ test("packaged plugin runs outside the checkout without node_modules", async (t)
     { cwd: root, env: { PATH: process.env.PATH, HOME: root }, timeout: 15000 },
   );
   assert.equal(JSON.parse(result.stdout).lifecycleVersion, 2);
+  const client = new Client({ name: "packaged-host", version: "1" });
+  const env = { PATH: process.env.PATH!, HOME: root };
+  try {
+    await client.connect(
+      new StdioClientTransport({
+        command: process.execPath,
+        args: [
+          join(built.pluginRoot, "runtime.mjs"),
+          "serve",
+          "--config",
+          config,
+        ],
+        env,
+      }),
+    );
+    const args = { invocationId: "package-probe", taskId: "not-a-real-task" };
+    const prepared = await client.callTool({
+      name: "task_claim",
+      arguments: args,
+    });
+    assert.notEqual(prepared.isError, true);
+    assert.match(JSON.stringify(prepared), /unconfirmed/);
+    assert.deepEqual(await readdir(store), [], "raw MCP must not touch Beads");
+    const hook = exec(
+      process.execPath,
+      [join(built.pluginRoot, "runtime.mjs"), "hook", "--config", config],
+      { cwd: root, env, timeout: 15000 },
+    );
+    hook.child.stdin?.end(
+      JSON.stringify({
+        hook_event_name: "PostToolUse",
+        session_id: "package-test",
+        tool_use_id: "toolu_package",
+        tool_name: "mcp__plugin_task-lifecycle_tasks__task_claim",
+        tool_input: args,
+        tool_response: prepared.content,
+        mcp_server: { name: "plugin:task-lifecycle:tasks", source: "project" },
+      }),
+    );
+    const output = JSON.parse((await hook).stdout).hookSpecificOutput
+      .updatedToolOutput;
+    assert.equal(JSON.parse(output[0].text).outcome, "not-executed");
+    assert.deepEqual(await readdir(store), []);
+  } finally {
+    await client.close();
+  }
   const validation = await exec(
     "claude",
     ["plugin", "validate", built.pluginRoot],

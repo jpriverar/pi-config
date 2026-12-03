@@ -76,21 +76,35 @@ export async function executeCatalogOperation(
         expectedRevision,
         owner,
       );
-      const updated = await deps.service.read();
-      const entity =
-        command.kind === "create_area" || command.kind === "set_publication"
-          ? "area"
-          : command.kind === "create_project" || command.kind === "move_project"
-            ? "project"
-            : command.entity;
-      return {
-        ...changed,
-        appliedRevision: changed.revision,
-        revision: updated.revision,
-        warnings: changed.warnings.slice(0, 10),
-        warningsTruncated: changed.warnings.length > 10,
-        entity: getCatalogEntity(updated, issues, entity, changed.entityId),
-      };
+      try {
+        const updated = await deps.service.read();
+        const entity =
+          command.kind === "create_area" || command.kind === "set_publication"
+            ? "area"
+            : command.kind === "create_project" ||
+                command.kind === "move_project"
+              ? "project"
+              : command.entity;
+        return {
+          ...changed,
+          appliedRevision: changed.revision,
+          revision: updated.revision,
+          warnings: changed.warnings.slice(0, 10),
+          warningsTruncated: changed.warnings.length > 10,
+          entity: getCatalogEntity(updated, issues, entity, changed.entityId),
+        };
+      } catch (error) {
+        return {
+          ...changed,
+          appliedRevision: changed.revision,
+          warnings: [
+            "Catalog change succeeded; presentation refresh failed: " +
+              String(error).slice(0, 1000),
+            ...changed.warnings.slice(0, 9),
+          ],
+          warningsTruncated: changed.warnings.length > 9,
+        };
+      }
     }
   }
 }

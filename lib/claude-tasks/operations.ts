@@ -15,7 +15,7 @@ import {
   conditionUpdateSchema,
   conditionFromInput,
 } from "../../extensions/task-lifecycle/condition-input.js";
-import type { InvocationIdentity } from "./receipts.js";
+import type { InvocationIdentity } from "./invocation.js";
 import { executeCatalogOperation, type CatalogOperations } from "./catalog.js";
 import { executeWorktreeOperation, type PoolLoader } from "./worktrees.js";
 

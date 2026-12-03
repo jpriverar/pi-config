@@ -12,9 +12,13 @@ import { TaskLifecycleService } from "../task-lifecycle/service.js";
 import { requestPiReconciliation } from "../task-reconciler/pi-client.js";
 import { createCatalogStore } from "../work-catalog/store.js";
 import { loadWorkManagementConfig } from "../work-management/config.js";
-import { createReceiptStore, type InvocationIdentity } from "./receipts.js";
+import type { InvocationIdentity } from "./invocation.js";
 import { buildTaskContext } from "./context.js";
-import { createHerdrMetadataSender } from "../../extensions/project-status/herdr-transport.js";
+import { createSessionDisplay, displaySequence } from "./display.js";
+import {
+  createHerdrMetadataSender,
+  type MetadataSender,
+} from "../../extensions/project-status/herdr-transport.js";
 import {
   taskTokens,
   taskPaneLabel,
@@ -38,10 +42,16 @@ export interface ClaudeTaskConfig {
   store: string;
   lifecycleConfigPath: string;
   poolConfigPath: string;
-  receiptDirectory: string;
+  stateDirectory: string;
 }
 
-export async function createClaudeRuntime(configPath: string) {
+export async function createClaudeRuntime(
+  configPath: string,
+  signal?: AbortSignal,
+  displayTarget?: { key: string; send: MetadataSender },
+) {
+  const startedAt = displaySequence();
+  signal?.throwIfAborted();
   const raw = await readFile(configPath, "utf8");
   if (Buffer.byteLength(raw) > 16 * 1024)
     throw new Error("Claude task config exceeds 16 KiB");
@@ -54,12 +64,19 @@ export async function createClaudeRuntime(configPath: string) {
     .update(await readFile(config.poolConfigPath))
     .digest("hex");
   const exec: BeadsExec = async (command, args, options) => {
+    if (signal?.aborted)
+      return {
+        code: 1,
+        stdout: "",
+        stderr: "Beads command not started: " + String(signal.reason),
+      };
     if (command !== "bd")
       throw new Error(`unsupported lifecycle executable ${command}`);
     try {
       const result = await promisify(execFile)(command, [...args], {
         cwd: dirname(storePath),
         env: { ...process.env, ...options?.env, BEADS_DIR: storePath },
+        signal,
         timeout: 30_000,
         maxBuffer: 2 * 1024 * 1024,
       });
@@ -103,11 +120,12 @@ export async function createClaudeRuntime(configPath: string) {
         timeoutMs: 5000,
       },
       runGit: async (cwd, args) => {
+        signal?.throwIfAborted();
         try {
           const result = await promisify(execFile)(
             "git",
             poolGitArguments(cwd, args),
-            { timeout: 120_000, maxBuffer: 2 * 1024 * 1024 },
+            { signal, timeout: 120_000, maxBuffer: 2 * 1024 * 1024 },
           );
           return { code: 0, ...result };
         } catch (error) {
@@ -153,7 +171,7 @@ export async function createClaudeRuntime(configPath: string) {
   });
   const scopePath = (sessionId: string) =>
     join(
-      config.receiptDirectory,
+      config.stateDirectory,
       "views",
       createHash("sha256")
         .update(storePath + "\0" + sessionId)
@@ -189,13 +207,24 @@ export async function createClaudeRuntime(configPath: string) {
       throw new Error("Claude browse state requires a private directory");
     await writePrivateJson(scopePath(sessionId), entries);
   };
-  const display = createHerdrMetadataSender(process.env, undefined, {
-    agent: "claude",
-    source: "jp:claude-tasks",
-    taskOnly: true,
-  });
-  const sequence = () =>
-    Math.floor((performance.timeOrigin + performance.now()) * 1000);
+  const send =
+    displayTarget?.send ??
+    createHerdrMetadataSender(process.env, undefined, {
+      agent: "claude",
+      source: "jp:claude-tasks",
+      taskOnly: true,
+    });
+  const sequence = displaySequence;
+  const display = send
+    ? createSessionDisplay(
+        config.stateDirectory,
+        displayTarget?.key ??
+          process.env.HERDR_SOCKET_PATH + "\0" + process.env.HERDR_PANE_ID,
+        startedAt,
+        send,
+        signal,
+      )
+    : undefined;
   const refreshContext = async (
     identity: InvocationIdentity,
   ): Promise<string> => {
@@ -217,7 +246,8 @@ export async function createClaudeRuntime(configPath: string) {
       snapshot = buildTaskContext(undefined, null, identity.sessionId);
     }
     if (identity.agentId === null && display)
-      await display(
+      await display.publish(
+        identity.sessionId,
         {
           ...taskTokens(snapshot.assignment),
           displayAgent: taskPaneLabel(snapshot.assignment, undefined),
@@ -227,20 +257,24 @@ export async function createClaudeRuntime(configPath: string) {
           pi_waiting: null,
         },
         observedAt,
-        new AbortController().signal,
       );
     return snapshot.text;
   };
   return {
     config,
+    signal,
     beads,
     catalog,
     storePath,
     policyHash,
     refreshContext,
-    clearDisplay: async () => {
+    activateDisplay: async (sessionId: string, restart: boolean) => {
+      await display?.activate(sessionId, restart);
+    },
+    clearDisplay: async (sessionId: string) => {
       if (display)
-        await display(
+        await display.publish(
+          sessionId,
           {
             displayAgent: null,
             pi_task: null,
@@ -257,10 +291,9 @@ export async function createClaudeRuntime(configPath: string) {
             pi_waiting: null,
           },
           sequence(),
-          new AbortController().signal,
+          true,
         );
     },
-    receipts: createReceiptStore({ directory: config.receiptDirectory }),
     operations: {
       service,
       store,
@@ -298,7 +331,7 @@ function parseConfig(value: unknown): ClaudeTaskConfig {
     "store",
     "lifecycleConfigPath",
     "poolConfigPath",
-    "receiptDirectory",
+    "stateDirectory",
   ];
   for (const name of paths) {
     if (typeof config[name] !== "string" || !isAbsolute(config[name]))

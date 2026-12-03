@@ -26,7 +26,7 @@ Configure `~/.config/claude-tasks/config.json` before enabling the plugin:
   "store": "/absolute/path/to/beads/.beads",
   "lifecycleConfigPath": "/absolute/path/to/pi-config/extensions/task-lifecycle/config.json",
   "poolConfigPath": "/absolute/path/to/pi-config/extensions/worktree-pool/config.json",
-  "receiptDirectory": "/absolute/private/path/to/claude-task-invocations"
+  "stateDirectory": "/absolute/private/path/to/claude-task-state"
 }
 ```
 
@@ -84,10 +84,24 @@ panes as well as Pi panes; ordinary Claude panes are ignored.
 
 ## Safety and rollback
 
-The hook does not approve tools or rewrite their arguments. Claude's normal
-permission evaluation remains in force. The server requires a matching,
-short-lived, single-use local receipt before dispatching an operation, then the
-shared services enforce ownership, completion and resource checks again.
+Neither hook approves tools or rewrites their arguments. Claude's normal
+permission evaluation remains in force. `PreToolUse` validates without creating
+permission tickets or modifying tasks. The MCP server only validates a request
+and returns an explicitly **unconfirmed** result; it never performs a task
+operation. After the permitted tool completes, `PostToolUse` verifies the
+request/configuration match, takes identity directly from Claude's event, and
+runs the shared service. Its actual result replaces the placeholder for Claude.
+
+This is a **Claude-specific plugin**, not a standalone mutating MCP API. Missing
+or failed hooks cannot turn an MCP request into a write. If a hook is interrupted
+after execution starts, the placeholder remains unconfirmed: inspect state
+before any retry. Already committed operations are not rolled back on cancellation.
+The hook process stops on host interruption and cancels its active Beads/Git
+command; final native cancellation behavior still requires verification.
+
+Browse selection and Herdr session fencing use the private `stateDirectory`.
+No invocation receipts are retained. Old sessions cannot publish over or clear
+a replacement session's display; task ownership remains in Beads.
 
 This is a trusted **local-user** integration, not a sandbox against arbitrary
 code running as the same OS user. The user can already access Beads directly.
@@ -103,6 +117,7 @@ release or hand off any Claude-owned work before retiring its conversation.
 ```sh
 npm run test:file -- lib/claude-tasks/*.test.ts tests/claude-tasks-packaging.test.ts
 CLAUDE_TASKS_REAL_BEADS_TEST=1 npm run test:file -- tests/claude-tasks-integration.test.ts
+CLAUDE_TASKS_POST_HOOK_TEST=1 npm run test:file -- tests/claude-tasks-post-hook-native.test.ts
 ```
 
 The real-Beads test uses disposable stores/repositories. Native Claude/Gateway

@@ -30,7 +30,7 @@ test("ending a session only clears display and does not release ownership", asyn
     clearDisplay: async () => {
       cleared += 1;
     },
-  } as TaskServerOptions;
+  } as unknown as TaskServerOptions;
   await handleHook(
     { hook_event_name: "SessionEnd", session_id: "conversation" },
     options,

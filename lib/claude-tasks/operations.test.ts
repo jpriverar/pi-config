@@ -3,7 +3,7 @@ import test from "node:test";
 import { fixture } from "../task-lifecycle/v2-service-test-fixtures.js";
 import { state, withCheck, NOW } from "../task-lifecycle/v2-test-fixtures.js";
 import { createOperationExecutor, operationDefinitions } from "./operations.js";
-import type { InvocationIdentity } from "./receipts.js";
+import type { InvocationIdentity } from "./invocation.js";
 
 test("the selected writer exposes its own lifecycle surface without conversion", () => {
   const legacy = operationDefinitions(1).map((tool) => tool.name);

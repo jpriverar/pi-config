@@ -112,7 +112,7 @@ test(
         store,
         lifecycleConfigPath,
         poolConfigPath,
-        receiptDirectory: join(root, "receipts"),
+        stateDirectory: join(root, "state"),
       }),
     );
     await writeFile(
@@ -157,31 +157,43 @@ test(
     async function call(name: string, input: Record<string, unknown>) {
       sequence += 1;
       const args = { invocationId: "integration-" + sequence, ...input };
-      const hook = exec(
-        process.execPath,
-        ["--import", loader, entry, "hook", "--config", config],
-        { cwd: root, env, timeout: 15_000 },
-      );
-      hook.child.stdin?.end(
-        JSON.stringify({
-          hook_event_name: "PreToolUse",
-          session_id: "integration-conversation",
-          tool_use_id: "toolu_" + sequence,
-          tool_name: "mcp__plugin_task-lifecycle_tasks__" + name,
-          tool_input: args,
-          mcp_server: { name: "plugin:task-lifecycle:tasks", source: "plugin" },
-        }),
-      );
-      const decision = JSON.parse((await hook).stdout);
+      const event = {
+        session_id: "integration-conversation",
+        tool_use_id: "toolu_" + sequence,
+        tool_name: "mcp__plugin_task-lifecycle_tasks__" + name,
+        tool_input: args,
+        mcp_server: { name: "plugin:task-lifecycle:tasks", source: "plugin" },
+      };
+      async function runHook(input: unknown) {
+        const hook = exec(
+          process.execPath,
+          ["--import", loader, entry, "hook", "--config", config],
+          { cwd: root, env, timeout: 30_000 },
+        );
+        hook.child.stdin?.end(JSON.stringify(input));
+        return JSON.parse((await hook).stdout);
+      }
+      const decision = await runHook({
+        ...event,
+        hook_event_name: "PreToolUse",
+      });
       assert.notEqual(
         decision.hookSpecificOutput?.permissionDecision,
         "deny",
         JSON.stringify(decision),
       );
-      const result = await client!.callTool({ name, arguments: args });
-      assert.notEqual(result.isError, true, JSON.stringify(result));
-      return JSON.parse((result.content as Array<{ text: string }>)[0].text)
-        .result;
+      const prepared = await client!.callTool({ name, arguments: args });
+      assert.notEqual(prepared.isError, true, JSON.stringify(prepared));
+      const completed = await runHook({
+        ...event,
+        hook_event_name: "PostToolUse",
+        tool_response: prepared.content,
+      });
+      const result = JSON.parse(
+        completed.hookSpecificOutput.updatedToolOutput[0].text,
+      );
+      assert.equal(result.ok, true, JSON.stringify(result));
+      return result.result;
     }
     const projects = await call("work_catalog", { action: "list_projects" });
     assert.ok(
@@ -208,9 +220,17 @@ test(
       repository: "repo",
       branch: "jpriverar/isolated",
       startPoint: "main",
+      operationId: "acquire-integration",
     });
     const resource = acquired.lifecycle.resources[0];
     assert.ok(resource.claimId);
+    const replayed = await call("worktree_acquire", {
+      repository: "repo",
+      branch: "jpriverar/isolated",
+      startPoint: "main",
+      operationId: "acquire-integration",
+    });
+    assert.equal(replayed.lifecycle.resources[0].claimId, resource.claimId);
     const pool = await call("worktree_list", { repository: "repo" });
     assert.ok(
       pool.repositories[0].worktrees.some(
@@ -220,6 +240,12 @@ test(
     await call("worktree_release", {
       repository: "repo",
       claimId: resource.claimId,
+      operationId: "release-integration",
+    });
+    await call("worktree_release", {
+      repository: "repo",
+      claimId: resource.claimId,
+      operationId: "release-integration",
     });
     await assert.rejects(stat(resource.path), { code: "ENOENT" });
     const context = await call("task_context", {});

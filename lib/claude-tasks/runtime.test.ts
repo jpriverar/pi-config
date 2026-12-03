@@ -6,6 +6,7 @@ import {
   realpath,
   rm,
   symlink,
+  stat,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -38,7 +39,7 @@ async function setup(t: TestContext) {
     store,
     lifecycleConfigPath,
     poolConfigPath,
-    receiptDirectory: join(root, "receipts"),
+    stateDirectory: join(root, "state"),
   };
   const path = join(root, "config.json");
   await writeFile(path, JSON.stringify(config));
@@ -75,4 +76,28 @@ test("missing explicit lifecycle policy is refused rather than inferred from cwd
   const { lifecycleConfigPath: _, ...incomplete } = f.config;
   await writeFile(f.path, JSON.stringify(incomplete));
   await assert.rejects(createClaudeRuntime(f.path), /lifecycleConfigPath/);
+});
+
+test("cancellation prevents starting a Beads command after a pending read", async (t) => {
+  const f = await setup(t);
+  const bin = join(f.root, "bin");
+  const marker = join(f.root, "dispatched");
+  await mkdir(bin);
+  await writeFile(
+    join(bin, "bd"),
+    "#!/bin/sh\nprintf dispatched > " +
+      JSON.stringify(marker) +
+      "\nprintf '[]'\n",
+    { mode: 0o700 },
+  );
+  const previousPath = process.env.PATH;
+  process.env.PATH = bin + ":" + previousPath;
+  t.after(() => {
+    process.env.PATH = previousPath;
+  });
+  const controller = new AbortController();
+  const runtime = await createClaudeRuntime(f.path, controller.signal);
+  controller.abort(new Error("cancelled before Beads dispatch"));
+  await assert.rejects(runtime.operations.store.list(["open"]));
+  await assert.rejects(stat(marker), { code: "ENOENT" });
 });

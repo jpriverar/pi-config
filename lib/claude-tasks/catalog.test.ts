@@ -69,3 +69,43 @@ test("catalog reads and revision-checked changes use the existing catalog servic
   );
   assert.equal(catalog.projects[P].description, "Reviewed scope");
 });
+
+test("a catalog reread failure preserves the applied revision and entity instead of inviting a retry", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "claude-catalog-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  let catalog = catalogFixture();
+  let writes = 0;
+  const service = createCatalogService({
+    storePath: root,
+    client: { listIssues: async () => ({ ok: true, value: [] }) },
+    store: {
+      read: async () => {
+        if (writes) throw new Error("presentation read unavailable");
+        return structuredClone(catalog);
+      },
+      write: async (value) => {
+        catalog = value;
+        writes += 1;
+      },
+    },
+  });
+  const result = (await executeCatalogOperation(
+    {
+      action: "describe",
+      entity: "project",
+      id: P,
+      description: "Committed description",
+      expectedRevision: 0,
+    },
+    { service, issues: async () => [], select: async () => undefined },
+    owner,
+  )) as any;
+  assert.equal(result.appliedRevision, 1);
+  assert.equal(result.entityId, P);
+  assert.match(
+    JSON.stringify(result.warnings),
+    /presentation read unavailable/,
+  );
+  assert.equal(catalog.projects[P].description, "Committed description");
+  assert.equal(writes, 1);
+});
