@@ -22,7 +22,7 @@ export interface TaskServerOptions {
 
 export function createTaskServer(options: TaskServerOptions): Server {
   const server = new Server(
-    { name: "task-lifecycle", version: "0.1.0" },
+    { name: "task-lifecycle", version: "0.1.1" },
     { capabilities: { tools: {} } },
   );
   const validate = createOperationValidator(

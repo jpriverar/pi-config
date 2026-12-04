@@ -101,3 +101,35 @@ test("cancellation prevents starting a Beads command after a pending read", asyn
   await assert.rejects(runtime.operations.store.list(["open"]));
   await assert.rejects(stat(marker), { code: "ENOENT" });
 });
+
+test("task discovery accepts catalogs larger than 2 MiB without truncation", async (t) => {
+  const f = await setup(t);
+  const records = Array.from({ length: 120 }, (_, index) => ({
+    id: "jp-large-" + index,
+    title: "Catalog fixture " + index,
+    status: "open",
+    description: "Disposable large-response fixture",
+    labels: [],
+    dependencies: [],
+    metadata: { padding: "x".repeat(24000) },
+  }));
+  const response = join(f.root, "response.json");
+  await writeFile(response, JSON.stringify(records));
+  const bin = join(f.root, "bin");
+  await mkdir(bin);
+  await writeFile(
+    join(bin, "bd"),
+    "#!/bin/sh\nexec cat " + JSON.stringify(response) + "\n",
+    { mode: 0o700 },
+  );
+  const previousPath = process.env.PATH;
+  process.env.PATH = bin + ":" + previousPath;
+  t.after(() => {
+    process.env.PATH = previousPath;
+  });
+  const runtime = await createClaudeRuntime(f.path);
+  const listed = await runtime.operations.store.list(["open"]);
+  assert.equal(listed.length, 120);
+  assert.equal(listed[119].id, "jp-large-119");
+  assert.equal(listed[119].metadata.padding, "x".repeat(24000));
+});

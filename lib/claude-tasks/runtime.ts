@@ -10,6 +10,7 @@ import { createLifecycleStore } from "../task-lifecycle/beads-store.js";
 import { loadLifecycleConfig } from "../task-lifecycle/config.js";
 import { TaskLifecycleService } from "../task-lifecycle/service.js";
 import { requestPiReconciliation } from "../task-reconciler/pi-client.js";
+import { DEFAULT_DAEMON_LIMITS } from "../task-reconciler/config.js";
 import { createCatalogStore } from "../work-catalog/store.js";
 import { loadWorkManagementConfig } from "../work-management/config.js";
 import type { InvocationIdentity } from "./invocation.js";
@@ -78,7 +79,8 @@ export async function createClaudeRuntime(
         env: { ...process.env, ...options?.env, BEADS_DIR: storePath },
         signal,
         timeout: 30_000,
-        maxBuffer: 2 * 1024 * 1024,
+        // Discovery reads the full store before bounding the tool response.
+        maxBuffer: DEFAULT_DAEMON_LIMITS.maxOutputBytes,
       });
       return { code: 0, ...result };
     } catch (error) {
