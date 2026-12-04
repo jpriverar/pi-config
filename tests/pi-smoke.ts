@@ -57,7 +57,11 @@ const publicManifest = {
     "./skills/development-workflow",
     "./skills/writing-rfcs",
   ],
-  prompts: ["./prompts/review.md", "./prompts/review-quality.md"],
+  prompts: [
+    "./prompts/review.md",
+    "./prompts/review-quality.md",
+    "./prompts/review-self.md",
+  ],
   themes: ["./themes/modus-vivendi-tinted.json", "./themes/gold-rush.json"],
 };
 

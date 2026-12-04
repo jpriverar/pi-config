@@ -32,20 +32,28 @@ await cp(
   { recursive: true },
 );
 await mkdir(join(pluginRoot, "commands"), { recursive: true });
-for (const [command, prompt, skill] of [
-  ["correctness", "review", "correctness-review"],
-  ["quality", "review-quality", "thermo-nuclear-code-quality-review"],
+for (const [command, prompt, skills] of [
+  ["correctness", "review", ["correctness-review"]],
+  ["quality", "review-quality", ["thermo-nuclear-code-quality-review"]],
+  [
+    "self",
+    "review-self",
+    ["correctness-review", "thermo-nuclear-code-quality-review"],
+  ],
 ]) {
-  const original = await readFile(
+  let qualified = await readFile(
     join(source, "prompts", prompt + ".md"),
     "utf8",
   );
-  const qualified = original.replace(
-    "`" + skill + "`",
-    "`review:" + skill + "`",
-  );
-  if (qualified === original)
-    throw new Error(`Review prompt ${prompt} no longer names ${skill}`);
+  for (const skill of skills) {
+    const next = qualified.replaceAll(
+      "`" + skill + "`",
+      "`review:" + skill + "`",
+    );
+    if (next === qualified)
+      throw new Error(`Review prompt ${prompt} no longer names ${skill}`);
+    qualified = next;
+  }
   await writeFile(join(pluginRoot, "commands", command + ".md"), qualified);
 }
 for (const file of ["LICENSE", "THIRD_PARTY_NOTICES.md"])

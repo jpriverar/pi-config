@@ -65,10 +65,16 @@ test("standalone reviews bundle keeps shared sources and inline command contract
       await readFile(join(source, "skills", skill, "SKILL.md"), "utf8"),
     );
   }
-  for (const [command, prompt, skill] of [
-    ["correctness", "review", "correctness-review"],
-    ["quality", "review-quality", "thermo-nuclear-code-quality-review"],
-  ]) {
+  for (const [command, prompt, skills, inline] of [
+    ["correctness", "review", ["correctness-review"], true],
+    ["quality", "review-quality", ["thermo-nuclear-code-quality-review"], true],
+    [
+      "self",
+      "review-self",
+      ["correctness-review", "thermo-nuclear-code-quality-review"],
+      false,
+    ],
+  ] as const) {
     const original = await readFile(
       join(source, "prompts", prompt + ".md"),
       "utf8",
@@ -79,11 +85,17 @@ test("standalone reviews bundle keeps shared sources and inline command contract
     );
     assert.equal(
       contents,
-      original.replace("`" + skill + "`", "`review:" + skill + "`"),
+      skills.reduce(
+        (text, skill) =>
+          text.replaceAll("`" + skill + "`", "`review:" + skill + "`"),
+        original,
+      ),
     );
-    assert.ok(contents.includes("review:" + skill));
+    for (const skill of skills)
+      assert.ok(contents.includes("`review:" + skill + "`"));
     assert.ok(contents.includes("$ARGUMENTS"));
-    assert.ok(contents.includes("Do not spawn a subagent"));
+    // Self-review exists to escape the author's context, so only it delegates.
+    assert.equal(contents.includes("Do not spawn a subagent"), inline);
   }
   const files = await readdir(join(plugin, "resources/skills"), {
     recursive: true,
@@ -110,8 +122,9 @@ test("standalone reviews bundle keeps shared sources and inline command contract
   assert.deepEqual((await readdir(join(plugin, "commands"))).sort(), [
     "correctness.md",
     "quality.md",
+    "self.md",
   ]);
-  for (const command of ["correctness", "quality"])
+  for (const command of ["correctness", "quality", "self"])
     assert.ok(
       (validation.stdout + validation.stderr).includes("review:" + command),
     );
