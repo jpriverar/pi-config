@@ -1,0 +1,14 @@
+{
+  "name": "reviews",
+  "version": "0.1.0",
+  "description": "Inline correctness and strict maintainability reviews using JP’s shared review skills.",
+  "author": {
+    "name": "JP Rivera Ruiz"
+  },
+  "license": "MIT",
+  "skills": [
+    "./resources/skills/correctness-review",
+    "./resources/skills/thermo-nuclear-code-quality-review",
+    "./resources/skills/explaining-technical-work"
+  ]
+}

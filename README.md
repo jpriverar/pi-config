@@ -4,6 +4,20 @@ JP's personal Pi configuration, published for discovery and exploration. This
 project is experimental and unsupported; it is not a stable product or a
 supported distribution.
 
+## Claude Code reviews
+
+The standalone [reviews plugin](plugins/claude-reviews/README.md) provides
+`/reviews:review` for correctness and `/reviews:review-quality` for strict
+maintainability reviews. It reuses the shared skills, runs inline, and has no
+hooks, MCP server, or task-lifecycle dependency.
+
+```sh
+npm run build:claude-reviews
+npm run test:file -- tests/claude-reviews-packaging.test.ts
+# Opt-in: two real Claude requests against disposable read-only fixtures.
+CLAUDE_REVIEWS_NATIVE_TEST=1 npm run test:file -- tests/claude-reviews-packaging.test.ts
+```
+
 ## Personal macOS bootstrap
 
 Homebrew is the only prerequisite.
