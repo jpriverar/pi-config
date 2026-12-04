@@ -33,7 +33,11 @@ const expectedSkills = [
   "./skills/writing-rfcs",
 ];
 
-const expectedPrompts = ["./prompts/review.md", "./prompts/review-quality.md"];
+const expectedPrompts = [
+  "./prompts/review.md",
+  "./prompts/review-quality.md",
+  "./prompts/review-self.md",
+];
 
 const expectedThemes = [
   "./themes/modus-vivendi-tinted.json",
