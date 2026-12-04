@@ -30,7 +30,17 @@ test("standalone reviews bundle keeps shared sources and inline command contract
   const manifest = JSON.parse(
     await readFile(join(plugin, ".claude-plugin/plugin.json"), "utf8"),
   );
-  assert.equal(manifest.name, "reviews");
+  assert.equal(manifest.name, "review");
+  const marketplace = JSON.parse(
+    await readFile(join(root, ".claude-plugin/marketplace.json"), "utf8"),
+  );
+  assert.deepEqual(
+    marketplace.plugins.map((entry: { name: string; source: string }) => [
+      entry.name,
+      entry.source,
+    ]),
+    [["review", "./plugins/review"]],
+  );
   assert.deepEqual(manifest.skills, [
     "./resources/skills/correctness-review",
     "./resources/skills/thermo-nuclear-code-quality-review",
@@ -55,12 +65,12 @@ test("standalone reviews bundle keeps shared sources and inline command contract
       await readFile(join(source, "skills", skill, "SKILL.md"), "utf8"),
     );
   }
-  for (const [command, skill] of [
-    ["review", "correctness-review"],
-    ["review-quality", "thermo-nuclear-code-quality-review"],
+  for (const [command, prompt, skill] of [
+    ["correctness", "review", "correctness-review"],
+    ["quality", "review-quality", "thermo-nuclear-code-quality-review"],
   ]) {
     const original = await readFile(
-      join(source, "prompts", command + ".md"),
+      join(source, "prompts", prompt + ".md"),
       "utf8",
     );
     const contents = await readFile(
@@ -69,9 +79,9 @@ test("standalone reviews bundle keeps shared sources and inline command contract
     );
     assert.equal(
       contents,
-      original.replace("`" + skill + "`", "`reviews:" + skill + "`"),
+      original.replace("`" + skill + "`", "`review:" + skill + "`"),
     );
-    assert.ok(contents.includes("reviews:" + skill));
+    assert.ok(contents.includes("review:" + skill));
     assert.ok(contents.includes("$ARGUMENTS"));
     assert.ok(contents.includes("Do not spawn a subagent"));
   }
@@ -97,19 +107,23 @@ test("standalone reviews bundle keeps shared sources and inline command contract
     timeout: 15000,
   });
   assert.equal(validation.status, 0, validation.stdout + validation.stderr);
-  for (const command of ["review", "review-quality"])
+  assert.deepEqual((await readdir(join(plugin, "commands"))).sort(), [
+    "correctness.md",
+    "quality.md",
+  ]);
+  for (const command of ["correctness", "quality"])
     assert.ok(
-      (validation.stdout + validation.stderr).includes("reviews:" + command),
+      (validation.stdout + validation.stderr).includes("review:" + command),
     );
   assert.ok(
     !(validation.stdout + validation.stderr).includes(
-      "reviews:development-workflow",
+      "review:development-workflow",
     ),
   );
   if (process.env.CLAUDE_REVIEWS_NATIVE_TEST === "1") {
     for (const [command, skill] of [
-      ["review", "correctness-review"],
-      ["review-quality", "thermo-nuclear-code-quality-review"],
+      ["correctness", "correctness-review"],
+      ["quality", "thermo-nuclear-code-quality-review"],
     ]) {
       const result = await runNativeReview(root, plugin, command, skill);
       t.diagnostic(
@@ -133,12 +147,12 @@ async function runNativeReview(
   await mkdir(profile);
   const target = join(root, command + ".ts");
   const code =
-    command === "review"
+    command === "correctness"
       ? "export function total(price: number, quantity: number) { return price + quantity; }\n"
       : "class Value { constructor(readonly value: number) {} }\nclass Factory { wrap(value: number) { return new Value(value); } }\nexport function total(price: number, quantity: number) { const f = new Factory(); return f.wrap(price).value * f.wrap(quantity).value; }\n";
   await writeFile(target, code);
   const contract =
-    command === "review"
+    command === "correctness"
       ? "The contract is unit price multiplied by quantity."
       : "This change replaced the direct expression price * quantity with the classes and wrappers in this file. Evaluate that structural change.";
   const run = spawnSync(
@@ -164,7 +178,7 @@ async function runNativeReview(
       "--max-turns",
       "8",
       "--",
-      `/reviews:${command} ${target}\n${contract}\nThis is a bounded read-only review of the provided fixture. Do not edit files, post externally, or delegate.`,
+      `/review:${command} ${target}\n${contract}\nThis is a bounded read-only review of the provided fixture. Do not edit files, post externally, or delegate.`,
     ],
     {
       cwd: root,
@@ -198,7 +212,7 @@ async function runNativeReview(
   assert.deepEqual(result.permission_denials ?? [], []);
   assert.ok(
     calls.some(
-      (c) => c.name === "Skill" && c.input.skill === "reviews:" + skill,
+      (c) => c.name === "Skill" && c.input.skill === "review:" + skill,
     ),
     JSON.stringify(calls),
   );
@@ -212,11 +226,11 @@ async function runNativeReview(
     "thermo-nuclear-code-quality-review",
     "explaining-technical-work",
   ])
-    assert.ok(init.skills.includes("reviews:" + name));
-  assert.ok(!init.skills.includes("reviews:development-workflow"));
+    assert.ok(init.skills.includes("review:" + name));
+  assert.ok(!init.skills.includes("review:development-workflow"));
   assert.match(
     result.result,
-    command === "review"
+    command === "correctness"
       ? /multipl|\*/i
       : /wrapper|indirection|abstraction|simpl/i,
   );

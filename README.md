@@ -6,8 +6,8 @@ supported distribution.
 
 ## Claude Code reviews
 
-The standalone [reviews plugin](plugins/claude-reviews/README.md) provides
-`/reviews:review` for correctness and `/reviews:review-quality` for strict
+The standalone [review plugin](plugins/claude-reviews/README.md) provides
+`/review:correctness` for correctness and `/review:quality` for strict
 maintainability reviews. It reuses the shared skills, runs inline, and has no
 hooks, MCP server, or task-lifecycle dependency.
 

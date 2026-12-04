@@ -8,7 +8,7 @@ const source = dirname(dirname(fileURLToPath(import.meta.url)));
 const marketplaceRoot = resolve(
   process.argv[2] ?? join(source, ".claude-reviews-build/marketplace"),
 );
-const pluginRoot = join(marketplaceRoot, "plugins/reviews");
+const pluginRoot = join(marketplaceRoot, "plugins/review");
 await mkdir(join(marketplaceRoot, ".claude-plugin"), { recursive: true });
 await cp(join(source, "plugins/claude-reviews"), pluginRoot, {
   recursive: true,
@@ -32,20 +32,20 @@ await cp(
   { recursive: true },
 );
 await mkdir(join(pluginRoot, "commands"), { recursive: true });
-for (const [command, skill] of [
-  ["review", "correctness-review"],
-  ["review-quality", "thermo-nuclear-code-quality-review"],
+for (const [command, prompt, skill] of [
+  ["correctness", "review", "correctness-review"],
+  ["quality", "review-quality", "thermo-nuclear-code-quality-review"],
 ]) {
   const original = await readFile(
-    join(source, "prompts", command + ".md"),
+    join(source, "prompts", prompt + ".md"),
     "utf8",
   );
   const qualified = original.replace(
     "`" + skill + "`",
-    "`reviews:" + skill + "`",
+    "`review:" + skill + "`",
   );
   if (qualified === original)
-    throw new Error(`Review prompt ${command} no longer names ${skill}`);
+    throw new Error(`Review prompt ${prompt} no longer names ${skill}`);
   await writeFile(join(pluginRoot, "commands", command + ".md"), qualified);
 }
 for (const file of ["LICENSE", "THIRD_PARTY_NOTICES.md"])
@@ -101,8 +101,8 @@ await writeFile(
       owner: { name: "JP Rivera Ruiz" },
       plugins: [
         {
-          name: "reviews",
-          source: "./plugins/reviews",
+          name: manifest.name,
+          source: "./plugins/review",
           version: manifest.version,
           description: manifest.description,
         },
