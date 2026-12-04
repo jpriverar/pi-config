@@ -78,6 +78,18 @@ class ClaimCountTests(unittest.TestCase):
         self.assertEqual(workspace_tokens(value)["w1"].get("active_tasks"), "2 owned")
         self.assertEqual(workspace_tokens(value)["w2"].get("active_tasks"), "0 owned")
 
+    def test_counts_opted_in_claude_panes_and_deduplicates_across_agents(self):
+        value = snapshot()
+        claude = {**pi_pane("w1:c1", "jp-two"), "agent": "claude"}
+        claude["tokens"]["task_lifecycle_source"] = "jp:claude-tasks"
+        duplicate = copy.deepcopy(claude)
+        duplicate["pane_id"] = "w1:c2"
+        duplicate["tokens"]["pi_task_id"] = "jp-one"
+        value["panes"] = [pi_pane(), claude, duplicate]
+        self.assertEqual(workspace_tokens(value)["w1"]["active_tasks"], "2 owned")
+        claude["tokens"]["pi_task_state"] = "unavailable"
+        self.assertEqual(workspace_tokens(value)["w1"]["active_tasks"], "tasks unavailable")
+
     def test_owned_count_deduplicates_across_phases_without_claiming_runtime_activity(self):
         value = snapshot()
         value["panes"] = [pi_pane("w1:p" + str(i), "jp-one" if i < 3 else "jp-two") for i in range(5)]
