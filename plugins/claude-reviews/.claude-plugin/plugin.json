@@ -1,7 +1,7 @@
 {
   "name": "review",
-  "version": "0.2.0",
-  "description": "Inline correctness and strict maintainability reviews using JP’s shared review skills.",
+  "version": "0.3.0",
+  "description": "Correctness, strict maintainability and fresh-context self-reviews using JP’s shared review skills.",
   "author": {
     "name": "JP Rivera Ruiz"
   },

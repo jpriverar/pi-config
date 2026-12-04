@@ -6,10 +6,11 @@ A standalone, content-only Claude plugin. It has no MCP server, hooks, task stor
 
 - `/review:correctness <PR URL or review target>` — correctness, intended behavior and validation evidence.
 - `/review:quality <PR URL or review target>` — strict maintainability and structural simplification.
+- `/review:self <PR URL or branch>` — for an agent's own change: two fresh-context subagents, one per rubric, given only the target and the original ask; the author then verifies, fixes and reports the findings.
 
-Both commands review inline in the current conversation, without spawning subagents. A review does not authorize edits, external posts, merge, or deployment. Existing Claude permissions still govern tools.
+`/review:correctness` and `/review:quality` review inline in the current conversation, without spawning subagents; use them for someone else's change. A review does not authorize edits, external posts, merge, or deployment. Existing Claude permissions still govern tools.
 
-The bundle copies the shared `correctness-review`, `thermo-nuclear-code-quality-review`, and `explaining-technical-work` skills unchanged. It includes their PR evidence/reference documents, but does not register the development workflow as a skill. Commands come from the existing `prompts/review*.md` files; the build names them `correctness` and `quality` and qualifies the target skill name with `review:`. Edit those canonical sources, not generated copies.
+The bundle copies the shared `correctness-review`, `thermo-nuclear-code-quality-review`, and `explaining-technical-work` skills unchanged. It includes their PR evidence/reference documents, but does not register the development workflow as a skill. Commands come from the existing `prompts/review*.md` files; the build names them `correctness`, `quality` and `self` and qualifies the target skill names with `review:`. Edit those canonical sources, not generated copies.
 
 ## Build and install
 

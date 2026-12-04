@@ -21,11 +21,24 @@ const { expandPromptTemplate } = await import(
   pathToFileURL(join(dirname(sdkEntry), "core/prompt-templates.js")).href
 );
 
-for (const [command, skillName] of [
-  ["review", "correctness-review"],
-  ["review-quality", "thermo-nuclear-code-quality-review"],
-]) {
-  test(`/${command} loads its canonical skill and forwards the review target`, async (t) => {
+for (const [command, skillNames, instruction] of [
+  [
+    "review",
+    ["correctness-review"],
+    "Apply the `correctness-review` skill inline",
+  ],
+  [
+    "review-quality",
+    ["thermo-nuclear-code-quality-review"],
+    "Apply the `thermo-nuclear-code-quality-review` skill inline",
+  ],
+  [
+    "review-self",
+    ["correctness-review", "thermo-nuclear-code-quality-review"],
+    "start two fresh-context reviewers",
+  ],
+] as const) {
+  test(`/${command} loads its canonical skills and forwards the review target`, async (t) => {
     const temporary = await mkdtemp(join(tmpdir(), "pi-review-prompts-"));
     t.after(() => rm(temporary, { recursive: true, force: true }));
     const loader = new DefaultResourceLoader({
@@ -49,16 +62,19 @@ for (const [command, skillName] of [
     assert.ok(prompt, `/${command} is exposed by the package manifest`);
     assert.equal(prompt.filePath, join(repository, "prompts", `${command}.md`));
     assert.deepEqual(loader.getSkills().diagnostics, []);
-    assert.ok(
-      loader.getSkills().skills.some((skill) => skill.name === skillName),
-      `${skillName} is available to the consuming agent`,
-    );
     const target = "https://github.com/example/repo/pull/42";
     const expanded = expandPromptTemplate(`/${command} ${target}`, prompts);
-    assert.ok(
-      expanded.includes(`Apply the \`${skillName}\` skill inline`),
-      `/${command} must select ${skillName}`,
-    );
+    for (const skillName of skillNames) {
+      assert.ok(
+        loader.getSkills().skills.some((skill) => skill.name === skillName),
+        `${skillName} is available to the consuming agent`,
+      );
+      assert.ok(
+        expanded.includes(`\`${skillName}\``),
+        `/${command} must select ${skillName}`,
+      );
+    }
+    assert.ok(expanded.includes(instruction), `/${command} keeps its contract`);
     assert.ok(
       expanded.includes(target),
       "the requested target reaches the prompt",
