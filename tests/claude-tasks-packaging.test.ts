@@ -11,7 +11,8 @@ import {
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import test from "node:test";
 import { buildClaudeTasks } from "../scripts/build-claude-tasks.mjs";
@@ -29,6 +30,29 @@ test("packaged plugin runs outside the checkout without node_modules", async (t)
     ),
   );
   assert.equal(manifest.name, "task-lifecycle");
+  for (const skill of [
+    "development-workflow",
+    "correctness-review",
+    "explaining-technical-work",
+  ]) {
+    const source = new URL(`../skills/${skill}/`, import.meta.url);
+    const files = await readdir(source, {
+      recursive: true,
+      withFileTypes: true,
+    });
+    for (const file of files.filter((entry) => entry.isFile())) {
+      const path = join(file.parentPath, file.name);
+      const filename = relative(fileURLToPath(source), path);
+      assert.equal(
+        await readFile(
+          join(built.pluginRoot, "skills", skill, filename),
+          "utf8",
+        ),
+        await readFile(path, "utf8"),
+        `${skill}/${filename} must match the shared source`,
+      );
+    }
+  }
   const mcp = JSON.parse(
     await readFile(join(built.pluginRoot, ".mcp.json"), "utf8"),
   );
@@ -121,6 +145,29 @@ test("packaged plugin runs outside the checkout without node_modules", async (t)
   } finally {
     await client.close();
   }
+  const startup = exec(
+    process.execPath,
+    [
+      join(built.pluginRoot, "runtime.mjs"),
+      "hook",
+      "--config",
+      join(root, "missing.json"),
+    ],
+    { cwd: root, env, timeout: 15000 },
+  );
+  startup.child.stdin?.end(
+    JSON.stringify({
+      hook_event_name: "SessionStart",
+      session_id: "unavailable",
+    }),
+  );
+  const context = JSON.parse((await startup).stdout).hookSpecificOutput
+    .additionalContext;
+  assert.match(context, /task-lifecycle:development-workflow/);
+  assert.match(
+    context,
+    /Task context is unavailable; no ownership was inferred/,
+  );
   const validation = await exec(
     "claude",
     ["plugin", "validate", built.pluginRoot],

@@ -2,6 +2,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { handleHook } from "./hooks.js";
+import { withTaskWorkflowGuidance } from "./guidance.js";
 import { createClaudeRuntime } from "./runtime.js";
 import { createTaskServer } from "./server.js";
 
@@ -91,6 +92,21 @@ void main().catch((error: unknown) => {
               }),
             },
           ],
+        },
+      }) + "\n",
+    );
+  } else if (
+    event?.agent_id == null &&
+    (event?.hook_event_name === "SessionStart" ||
+      event?.hook_event_name === "UserPromptSubmit")
+  ) {
+    process.stdout.write(
+      JSON.stringify({
+        hookSpecificOutput: {
+          hookEventName: event.hook_event_name,
+          additionalContext: withTaskWorkflowGuidance(
+            "Task context is unavailable; no ownership was inferred. " + message,
+          ),
         },
       }) + "\n",
     );

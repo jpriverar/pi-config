@@ -4,6 +4,7 @@ import {
   isReadOnlyOperation,
 } from "./operations.js";
 import { requestFingerprint, type InvocationIdentity } from "./invocation.js";
+import { withTaskWorkflowGuidance } from "./guidance.js";
 import type { TaskServerOptions } from "./server.js";
 
 const prefix = "mcp__plugin_task-lifecycle_tasks__";
@@ -208,7 +209,7 @@ export async function handleHook(
   return {
     hookSpecificOutput: {
       hookEventName: event.hook_event_name,
-      additionalContext: context,
+      additionalContext: withTaskWorkflowGuidance(context),
     },
   };
 }

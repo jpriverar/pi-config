@@ -50,11 +50,38 @@ source was dirty, and the actual bundle digest.
 
 ## Task workflow
 
-The package reuses the repository's existing `development-workflow` skill,
-unchanged. Use the persistent MCP task tools for lifecycle decisions; Claude's
-built-in task list can remain an execution checklist, not a second authority.
-New tasks, project/scope/publication changes, release/merge decisions, and
-force-discarding work still require the user's approval.
+The package copies these shared skills and their references unchanged:
+
+- `/task-lifecycle:development-workflow`
+- `/task-lifecycle:correctness-review`
+- `/task-lifecycle:explaining-technical-work`
+
+Startup/resume and prompt hooks supply a concise task-use policy before the
+untrusted task context; no global `CLAUDE.md` changes are required. For substantial
+work, Claude should load the workflow, inspect a fitting approved work item, and
+explicitly claim/resume it before starting. If none fits, it must propose the goal
+and catalog placement/publication destination and wait for approval. Quick
+answers, status checks, and bounded read-only checks/reviews remain exempt.
+
+Use the persistent MCP task tools for lifecycle decisions; Claude's built-in task
+list is only an execution checklist, not a second authority. New tasks, catalog
+entities, project/scope/publication changes, release/merge decisions, and
+force-discarding work still require the user's approval. The bootstrap also
+survives unavailable runtime configuration or task data, without inferring
+ownership. These instructions guide Claude's choices; they are not a new
+permission bypass or a hard gate on ordinary file edits.
+
+An opt-in behavior check uses disposable Beads/catalog/code fixtures and real
+Claude model calls with normal permissions:
+
+```sh
+CLAUDE_TASKS_GUIDANCE_TEST=1 npm run test:file -- tests/claude-tasks-guidance-native.test.ts
+```
+
+It checks task-first behavior under a coding deadline, the quick-question
+exemption, and actual use of the packaged review skill. Fixture code edits are
+allowed so the test can detect premature coding; live stores and Herdr are not
+used. Model behavior remains variable; passing these cases is not universal proof.
 
 Every call needs a **fresh `invocationId`**. This correlates the host hook with the
 MCP call; it is not an owner ID. Keep `operationId`, or `task_reconcile.requestId`,

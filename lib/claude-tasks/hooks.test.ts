@@ -16,14 +16,29 @@ test("startup and prompt hooks refresh the host session without claiming work", 
       { hook_event_name: name, session_id: "conversation" },
       options,
     );
-    assert.equal(
-      result.hookSpecificOutput?.additionalContext,
-      "Authoritative task context",
-    );
+    const context = result.hookSpecificOutput?.additionalContext ?? "";
+    assert.match(context, /task-lifecycle:development-workflow/);
+    assert.ok(context.endsWith("Authoritative task context"));
   }
   assert.deepEqual(sessions, ["claude:conversation", "claude:conversation"]);
 });
 
+test("workflow guidance survives unavailable task context", async () => {
+  for (const hook_event_name of ["SessionStart", "UserPromptSubmit"]) {
+    const result = await handleHook(
+      { hook_event_name, session_id: "conversation" },
+      {
+        refreshContext: async () => {
+          throw new Error("store offline");
+        },
+      } as unknown as TaskServerOptions,
+    );
+    const context = result.hookSpecificOutput?.additionalContext ?? "";
+    assert.match(context, /task-lifecycle:development-workflow/);
+    assert.match(context, /no ownership was inferred/);
+    assert.match(context, /store offline/);
+  }
+});
 test("ending a session only clears display and does not release ownership", async () => {
   let cleared = 0;
   const options = {
@@ -49,7 +64,7 @@ test("child hooks do not overwrite the parent pane display", async () => {
       calls += 1;
     },
   } as unknown as TaskServerOptions;
-  await handleHook(
+  const output = await handleHook(
     {
       hook_event_name: "SessionStart",
       session_id: "parent",
@@ -57,6 +72,7 @@ test("child hooks do not overwrite the parent pane display", async () => {
     },
     options,
   );
+  assert.deepEqual(output, {});
   await handleHook(
     { hook_event_name: "SessionEnd", session_id: "parent", agent_id: "child" },
     options,

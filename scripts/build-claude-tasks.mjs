@@ -20,11 +20,17 @@ export async function buildClaudeTasks({
     recursive: true,
   });
   await mkdir(join(pluginRoot, "skills"), { recursive: true });
-  await cp(
-    join(packageRoot, "skills/development-workflow"),
-    join(pluginRoot, "skills/development-workflow"),
-    { recursive: true },
-  );
+  for (const skill of [
+    "development-workflow",
+    "correctness-review",
+    "explaining-technical-work",
+  ]) {
+    await cp(
+      join(packageRoot, "skills", skill),
+      join(pluginRoot, "skills", skill),
+      { recursive: true },
+    );
+  }
   await cp(join(packageRoot, "LICENSE"), join(pluginRoot, "LICENSE"));
   await cp(
     join(packageRoot, "THIRD_PARTY_NOTICES.md"),
@@ -74,7 +80,7 @@ export async function buildClaudeTasks({
           {
             name: "task-lifecycle",
             source: "./plugins/task-lifecycle",
-            version: "0.1.1",
+            version: "0.1.2",
             description: "Shared Beads task lifecycle and Herdr integration.",
           },
         ],
