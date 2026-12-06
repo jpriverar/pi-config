@@ -26,6 +26,7 @@ import {
 } from "../../extensions/project-status/herdr-values.js";
 import {
   loadWorktreePoolRuntime,
+  POOL_GIT_MAX_OUTPUT_BYTES,
   poolGitArguments,
 } from "../../extensions/worktree-pool/runtime.js";
 import { createTaskPoolPort, type PoolLoader } from "./worktrees.js";
@@ -127,7 +128,7 @@ export async function createClaudeRuntime(
           const result = await promisify(execFile)(
             "git",
             poolGitArguments(cwd, args),
-            { signal, timeout: 120_000, maxBuffer: 2 * 1024 * 1024 },
+            { signal, timeout: 120_000, maxBuffer: POOL_GIT_MAX_OUTPUT_BYTES },
           );
           return { code: 0, ...result };
         } catch (error) {

@@ -103,6 +103,9 @@ export function currentOwner(
   };
 }
 
+// Release inspection lists the whole index; dd-source alone emits ~55 MB.
+export const POOL_GIT_MAX_OUTPUT_BYTES = 256 * 1024 * 1024;
+
 export function poolGitArguments(cwd: string, args: string[]): string[] {
   return ["-C", cwd, "-c", "core.fsmonitor=false", ...args];
 }
