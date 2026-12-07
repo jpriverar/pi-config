@@ -207,9 +207,10 @@ for (const lifecycleWriteVersion of [1, 2] as const) {
       data,
       JSON.stringify([{ id, title, status, metadata, dependencies }]),
     );
+    // The test polls `data`, so the fake bd must replace it atomically.
     await writeFile(
       bd,
-      `#!${process.execPath}\nimport {readFileSync,writeFileSync,appendFileSync} from 'node:fs';\nconst args=process.argv.slice(2); const rows=JSON.parse(readFileSync(${JSON.stringify(data)},'utf8')); appendFileSync(${JSON.stringify(calls)}, JSON.stringify(args)+'\\n');\nif(args[0]==='list') console.log(JSON.stringify(rows));\nelse if(args[0]==='show') console.log(JSON.stringify(rows.filter(x=>args.slice(1,args.indexOf('--long')).includes(x.id))));\nelse if(args[0]==='update'){const row=rows.find(x=>x.id===args[1]);row.status=args[args.indexOf('-s')+1];row.metadata=JSON.parse(args[args.indexOf('--metadata')+1]);writeFileSync(${JSON.stringify(data)},JSON.stringify(rows));console.log(JSON.stringify(row));}\nelse process.exit(9);\n`,
+      `#!${process.execPath}\nimport {readFileSync,writeFileSync,appendFileSync,renameSync} from 'node:fs';\nconst args=process.argv.slice(2); const rows=JSON.parse(readFileSync(${JSON.stringify(data)},'utf8')); appendFileSync(${JSON.stringify(calls)}, JSON.stringify(args)+'\\n');\nif(args[0]==='list') console.log(JSON.stringify(rows));\nelse if(args[0]==='show') console.log(JSON.stringify(rows.filter(x=>args.slice(1,args.indexOf('--long')).includes(x.id))));\nelse if(args[0]==='update'){const row=rows.find(x=>x.id===args[1]);row.status=args[args.indexOf('-s')+1];row.metadata=JSON.parse(args[args.indexOf('--metadata')+1]);writeFileSync(${JSON.stringify(data)}+'.tmp',JSON.stringify(rows));renameSync(${JSON.stringify(data)}+'.tmp',${JSON.stringify(data)});console.log(JSON.stringify(row));}\nelse process.exit(9);\n`,
       { mode: 0o755 },
     );
     f.raw.executables = {
