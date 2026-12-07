@@ -33,6 +33,12 @@ const approvedRootDirectories = new Set([
   "themes",
 ]);
 const approvedPluginFiles = new Set([
+  "plugins/claude-reviews/.claude-plugin/plugin.json",
+  "plugins/claude-reviews/README.md",
+  "plugins/claude-tasks/.claude-plugin/plugin.json",
+  "plugins/claude-tasks/.mcp.json",
+  "plugins/claude-tasks/README.md",
+  "plugins/claude-tasks/hooks/hooks.json",
   "plugins/herdr-space-tabs/README.md",
   "plugins/herdr-space-tabs/herdr-plugin.toml",
   "plugins/herdr-space-tabs/sidebar.example.toml",
@@ -46,6 +52,10 @@ const allowedUrlHosts = new Set([
   "opensource.org",
   "protesilaos.com",
   "www.apple.com",
+  // npm records dependency funding links in package-lock.json.
+  "opencollective.com",
+  // Reserved TLD (RFC 6761) used as a never-resolving test address.
+  "example.invalid",
 ]);
 const workManagementHosts = new Set([
   "api.datadoghq.com",
