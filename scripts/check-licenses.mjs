@@ -63,7 +63,16 @@ function productionInventory(root) {
   const packages = new Map();
 
   function visit(dependencies, parentDirectory) {
+    const parent = JSON.parse(
+      readFileSync(join(parentDirectory, "package.json"), "utf8"),
+    );
     for (const [dependencyName, node] of Object.entries(dependencies ?? {})) {
+      // An uninstalled optional peer is not shipped, so it has no license to check.
+      if (
+        node.version === undefined &&
+        parent.peerDependenciesMeta?.[dependencyName]?.optional === true
+      )
+        continue;
       const directory = packageDirectory(root, parentDirectory, dependencyName);
       const manifestPath = join(directory, "package.json");
       const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
