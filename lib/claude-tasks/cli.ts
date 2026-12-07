@@ -105,7 +105,8 @@ void main().catch((error: unknown) => {
         hookSpecificOutput: {
           hookEventName: event.hook_event_name,
           additionalContext: withTaskWorkflowGuidance(
-            "Task context is unavailable; no ownership was inferred. " + message,
+            "Task context is unavailable; no ownership was inferred. " +
+              message,
           ),
         },
       }) + "\n",

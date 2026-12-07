@@ -85,11 +85,10 @@ export async function createDaemonRuntime(
     operationLock,
     uuid: randomUUID,
     runGit: (cwd, args) =>
-      runBoundedCommand(
-        config.executables.git,
-        poolGitArguments(cwd, args),
-        { ...commandOptions, maxOutputBytes: POOL_GIT_MAX_OUTPUT_BYTES },
-      ),
+      runBoundedCommand(config.executables.git, poolGitArguments(cwd, args), {
+        ...commandOptions,
+        maxOutputBytes: POOL_GIT_MAX_OUTPUT_BYTES,
+      }),
   };
   const pool: TaskLifecyclePoolPort = {
     async list(repository) {
