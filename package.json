@@ -16,6 +16,7 @@
   "scripts": {
     "build:reconciler": "node scripts/build-task-reconciler.mjs",
     "build:claude-tasks": "node scripts/build-claude-tasks.mjs",
+    "build:claude-reviews": "node scripts/build-claude-reviews.mjs",
     "lifecycle:report-v2": "tsx scripts/report-task-lifecycle-v2.ts",
     "catalog": "tsx scripts/work-catalog.ts",
     "probe:reconciler": "tsx tests/task-reconciler-readonly-probe.ts",
@@ -58,7 +59,8 @@
     ],
     "prompts": [
       "./prompts/review.md",
-      "./prompts/review-quality.md"
+      "./prompts/review-quality.md",
+      "./prompts/review-self.md"
     ],
     "themes": [
       "./themes/modus-vivendi-tinted.json",

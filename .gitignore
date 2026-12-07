@@ -2,6 +2,7 @@ node_modules/
 coverage/
 .reconciler-build/
 .claude-task-build/
+.claude-reviews-build/
 *.log
 .DS_Store
 .pi/

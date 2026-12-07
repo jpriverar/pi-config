@@ -13,6 +13,21 @@ native and the existing Work Management daemon remains the synchronization path.
 Build with `npm run build:claude-tasks`; installation is explicit and does not
 migrate task data or change the selected lifecycle policy.
 
+## Claude Code reviews
+
+The standalone [review plugin](plugins/claude-reviews/README.md) provides
+`/review:correctness` for correctness and `/review:quality` for strict
+maintainability reviews, both inline, plus `/review:self`, which runs both in
+fresh-context subagents for an agent's own change. It reuses the shared skills
+and has no hooks, MCP server, or task-lifecycle dependency.
+
+```sh
+npm run build:claude-reviews
+npm run test:file -- tests/claude-reviews-packaging.test.ts
+# Opt-in: two real Claude requests against disposable read-only fixtures.
+CLAUDE_REVIEWS_NATIVE_TEST=1 npm run test:file -- tests/claude-reviews-packaging.test.ts
+```
+
 ## Personal macOS bootstrap
 
 Homebrew is the only prerequisite.
@@ -445,12 +460,16 @@ one. Independent idle worktrees and finished pollers can be released separately.
   findings and evidence checked/missing; style preferences are not defects.
 - `/review-quality <target>` uses the existing Thermo-Nuclear rubric for an
   explicit strict structural/maintainability audit. Its approval bar is unchanged.
+- `/review-self <target>` is for an agent's own change: it starts two
+  fresh-context reviewers, one per rubric, given only the target and the
+  original ask, then verifies, fixes and reports their findings.
 
-Both commands run inline and return results in the conversation; neither starts
-another reviewer or posts externally. Both skills remain available through
+`/review` and `/review-quality` run inline and return results in the
+conversation; neither starts another reviewer or posts externally. The
+`correctness-review` and Thermo-Nuclear skills remain available through
 `/skill:<name>`. Ordinary review requests can use `correctness-review` directly;
-the structural audit is not an automatic second gate. Author self-review is not
-independent review, and no findings is not permission to merge.
+the structural audit is not an automatic second gate. `/review-self` is not
+human review, and no findings is not permission to merge.
 
 Run `/reload` after installing this revision to refresh prompts and skill
 discovery. No daemon change or `/mission-check` activation is needed.
