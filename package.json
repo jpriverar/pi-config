@@ -15,6 +15,7 @@
   },
   "scripts": {
     "build:reconciler": "node scripts/build-task-reconciler.mjs",
+    "build:claude-tasks": "node scripts/build-claude-tasks.mjs",
     "build:claude-reviews": "node scripts/build-claude-reviews.mjs",
     "lifecycle:report-v2": "tsx scripts/report-task-lifecycle-v2.ts",
     "catalog": "tsx scripts/work-catalog.ts",
@@ -75,9 +76,13 @@
     "@earendil-works/pi-coding-agent": "1.2.0",
     "@earendil-works/pi-tui": "1.2.0",
     "@types/node": "22.15.3",
+    "esbuild": "0.25.12",
     "prettier": "3.6.2",
     "tsx": "4.20.6",
     "typebox": "1.3.12",
     "typescript": "5.9.3"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2"
   }
 }

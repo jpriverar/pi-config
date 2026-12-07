@@ -11,6 +11,7 @@ import { homedir } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
   loadWorktreePoolRuntime,
+  POOL_GIT_MAX_OUTPUT_BYTES,
   poolGitArguments,
   type WorktreePoolRuntimeDependencies,
 } from "../../extensions/worktree-pool/runtime.js";
@@ -87,7 +88,7 @@ export async function createDaemonRuntime(
       runBoundedCommand(
         config.executables.git,
         poolGitArguments(cwd, args),
-        commandOptions,
+        { ...commandOptions, maxOutputBytes: POOL_GIT_MAX_OUTPUT_BYTES },
       ),
   };
   const pool: TaskLifecyclePoolPort = {

@@ -86,18 +86,26 @@ not query Beads or refresh space task counts.
 The space plugin owns `active_tab` (`tab: <label>`), `tab_count`
 (`1 tab` / `N tabs`), and the compatibility key `active_tasks` (`M owned`). Task counts use
 structured `pi_task_state` and `pi_task_id` pane fields, never task-title text.
-They count distinct tasks owned by Pi sessions present in that space, across
-all owned phases and including idle sessions, without a deadline. Multiple panes showing the same
+They count distinct tasks owned by Pi sessions and opted-in Claude sessions
+present in that space, across all owned phases and including idle sessions,
+without a deadline. Claude panes opt in through the task-lifecycle plugin's
+`task_lifecycle_source=jp:claude-tasks` marker; ordinary Claude panes do not count. Multiple panes showing the same
 claimed task count once. These are space-local counts, not the header's
 workstream-wide counts. Confirmed unassigned panes contribute zero. The publisher
 clears the obsolete `pi_task_expires_at` token; the counter does not use it.
 
-Missing or invalid ownership evidence on any Pi pane produces `tasks unavailable`
+Missing or invalid ownership evidence on any counted pane produces `tasks unavailable`
 for that space rather than a misleading zero or partial total. This includes a
 legacy `expired` report, which no longer proves that the task is unassigned. Existing Pi
-sessions need `/reload` at an idle boundary to publish these fields. Non-Pi panes
-do not count. Missing or inconsistent active-tab evidence clears its label rather
+sessions need `/reload` at an idle boundary to publish these fields. Panes other
+than Pi and opted-in Claude do not count. Missing or inconsistent active-tab evidence clears its label rather
 than guessing. Existing state icons remain visible.
+
+The [Claude task-lifecycle plugin](../claude-tasks/README.md) publishes compatible
+task/project/area tokens without replacing native model/context metadata. Its
+installation does not automatically update this counter or add a `claude` entry
+to `[ui.sidebar.agents.rows_by_agent]`; both are explicit local activation steps.
+Preserve existing Pi rows and unrelated styles when adding Claude rows.
 
 ## Resizing the sidebar
 

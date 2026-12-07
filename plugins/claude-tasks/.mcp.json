@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "tasks": {
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/runtime.mjs", "serve"],
+      "alwaysLoad": true
+    }
+  }
+}

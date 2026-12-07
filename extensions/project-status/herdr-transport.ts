@@ -32,6 +32,7 @@ const execute: Execute = (command, args, options) =>
 export function createHerdrMetadataSender(
   environment: NodeJS.ProcessEnv,
   run: Execute = execute,
+  reporting: { agent?: string; source?: string; taskOnly?: boolean } = {},
 ): MetadataSender | undefined {
   const env = { ...environment };
   const pane = env.HERDR_PANE_ID;
@@ -46,9 +47,9 @@ export function createHerdrMetadataSender(
       "report-metadata",
       pane,
       "--source",
-      "jp:pi-sidebar",
+      reporting.source ?? "jp:pi-sidebar",
       "--agent",
-      "pi",
+      reporting.agent ?? "pi",
       "--seq",
       String(sequence),
     ];
@@ -76,17 +77,34 @@ export function createHerdrMetadataSender(
       "pi_context_critical",
       "pi_waiting",
     ] as const) {
+      if (
+        reporting.taskOnly &&
+        [
+          "pi_model",
+          "pi_context_warning",
+          "pi_context_critical",
+          "pi_waiting",
+        ].includes(key)
+      )
+        continue;
       const value = tokens[key] === null ? "" : normalizeMetadata(tokens[key]);
       args.push(
         ...(value ? ["--token", `${key}=${value}`] : ["--clear-token", key]),
       );
     }
+    if (reporting.taskOnly && reporting.agent === "claude")
+      args.push(
+        ...(tokens.displayAgent === null
+          ? ["--clear-token", "task_lifecycle_source"]
+          : ["--token", "task_lifecycle_source=jp:claude-tasks"]),
+      );
     // The environment outlives stop(); the cleared display label prevents stale cues.
-    args.push(
-      ...(displayAgent && env.IN_WORKSPACE === "1"
-        ? ["--token", "pi_workspace=↗"]
-        : ["--clear-token", "pi_workspace"]),
-    );
+    if (!reporting.taskOnly)
+      args.push(
+        ...(displayAgent && env.IN_WORKSPACE === "1"
+          ? ["--token", "pi_workspace=↗"]
+          : ["--clear-token", "pi_workspace"]),
+      );
     try {
       const options = {
         env,

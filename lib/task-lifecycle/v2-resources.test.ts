@@ -312,3 +312,97 @@ test("manual release-pending cleanup progresses with no external check budget", 
   assert.equal(results[0].lifecycle?.activeCheck?.state, "pending");
   assert.equal(p.releases(), 0);
 });
+
+test("completed acquisition replays its operation without another allocation or write", async (t) => {
+  const p = poolFixture();
+  const f = await fixture(
+    t,
+    [
+      {
+        id: "jp-1",
+        lifecycle: withCheck({
+          resources: [
+            resource({
+              cleanupState: "acquiring",
+              path: null,
+              acquiredAt: null,
+            }),
+          ],
+        }),
+      },
+    ],
+    { ...V2, pool: p.pool },
+  );
+  await f.sut.finalizeWorktreeAcquire(context, acquired, session());
+  const before = f.snapshot("jp-1");
+  const writes = f.writes.length;
+  const replayed = await f.sut.acquireWorktree(
+    {
+      taskId: "jp-1",
+      repository: "repo",
+      branch: "jpriverar/test",
+      startPoint: "main",
+    },
+    session(),
+    "acquire-1",
+  );
+  assert.equal(replayed.lifecycle?.resources[0].claimId, "claim-1");
+  assert.deepEqual(f.snapshot("jp-1"), before);
+  assert.equal(f.writes.length, writes);
+  await assert.rejects(
+    f.sut.acquireWorktree(
+      { taskId: "jp-1", repository: "repo", branch: "jpriverar/changed" },
+      session(),
+      "acquire-1",
+    ),
+    /operation|binding/,
+  );
+  await assert.rejects(
+    f.sut.acquireWorktree(
+      { taskId: "jp-1", repository: "repo", branch: "jpriverar/test" },
+      session("other"),
+      "acquire-1",
+    ),
+    /owned|owner/,
+  );
+  assert.equal(p.entries.size, 1);
+  p.entries.delete("claim-1");
+  await assert.rejects(
+    f.sut.acquireWorktree(
+      { taskId: "jp-1", repository: "repo", branch: "jpriverar/test" },
+      session(),
+      "acquire-1",
+    ),
+    /missing/,
+  );
+});
+
+test("completed release replays only for its owner and exact operation without deleting again", async (t) => {
+  const p = poolFixture();
+  const f = await fixture(
+    t,
+    [{ id: "jp-1", lifecycle: paused([resource({ path: acquired.path })]) }],
+    { ...V2, pool: p.pool },
+  );
+  await f.sut.releaseWorktree("jp-1", "claim-1", session(), "release-tree");
+  const before = f.snapshot("jp-1");
+  const writes = f.writes.length;
+  const replayed = await f.sut.releaseWorktree(
+    "jp-1",
+    "claim-1",
+    session(),
+    "release-tree",
+  );
+  assert.equal(replayed.lifecycle?.resources[0].cleanupState, "released");
+  assert.deepEqual(f.snapshot("jp-1"), before);
+  assert.equal(f.writes.length, writes);
+  assert.equal(p.releases(), 1);
+  await assert.rejects(
+    f.sut.releaseWorktree("jp-1", "claim-1", session("other"), "release-tree"),
+    /owner|owned/,
+  );
+  await assert.rejects(
+    f.sut.releaseWorktree("jp-1", "claim-1", session(), "different-release"),
+    /already released/,
+  );
+});
