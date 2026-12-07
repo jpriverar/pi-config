@@ -44,7 +44,7 @@ after(() => {
   globalThis.fetch = previousFetch;
   assert.equal(networkAttempts, 0);
 });
-const model = getModel("anthropic", "claude-sonnet-4-5");
+const model = getModel("anthropic", "claude-sonnet-5-5");
 const NOW = "2026-09-17T10:00:00.000Z";
 const usage = {
   input: 0,

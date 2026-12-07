@@ -34,7 +34,7 @@ after(() => {
   globalThis.fetch = originalFetch;
   assert.equal(networkAttempts, 0);
 });
-const model = getModel("anthropic", "claude-sonnet-4-5");
+const model = getModel("anthropic", "claude-sonnet-5-5");
 const usage = {
   input: 0,
   output: 0,
