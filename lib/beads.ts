@@ -1,5 +1,4 @@
 import { ownerOf } from "./task-lifecycle/ownership.js";
-import { requiresCompletionCleanup } from "./task-lifecycle/presentation.js";
 import {
   summarizeWorkManagement,
   decodeWorkManagement,
@@ -717,27 +716,6 @@ export function classifyReadiness(
           blockingTaskIds.length === 0
         ) {
           warnings.push("dependency wait has no unresolved blocker");
-        }
-      }
-      const cleanupRequired = requiresCompletionCleanup(issue.lifecycle);
-      for (const resource of issue.lifecycle.resources) {
-        if (cleanupRequired && resource.cleanupState !== "released") {
-          warnings.push(
-            `cleanup required for worktree ${resource.claimId} (${resource.cleanupState.replace("_", " ")}); release it explicitly before closing`,
-          );
-        } else if (
-          issue.lifecycle.phase === "waiting" &&
-          resource.cleanupState === "active"
-        ) {
-          warnings.push(`retained worktree ${resource.claimId}`);
-        } else if (
-          resource.cleanupState === "acquiring" ||
-          resource.cleanupState === "release_pending" ||
-          resource.cleanupState === "needs_attention"
-        ) {
-          warnings.push(
-            `worktree ${resource.claimId} is ${resource.cleanupState.replace("_", " ")}`,
-          );
         }
       }
       if (

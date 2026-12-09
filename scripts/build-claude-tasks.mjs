@@ -80,7 +80,7 @@ export async function buildClaudeTasks({
           {
             name: "task-lifecycle",
             source: "./plugins/task-lifecycle",
-            version: "0.1.2",
+            version: "0.1.3",
             description: "Shared Beads task lifecycle and Herdr integration.",
           },
         ],

@@ -41,7 +41,6 @@ const publicManifest = {
     "./extensions/herdr-clone/index.ts",
     "./extensions/session-clear/index.ts",
     "./extensions/wakeups/index.ts",
-    "./extensions/worktree-pool/index.ts",
     "./extensions/task-lifecycle/index.ts",
     "./extensions/project-status/index.ts",
     "./extensions/tasks-overlay/index.ts",

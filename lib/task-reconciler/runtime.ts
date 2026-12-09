@@ -4,23 +4,11 @@ import { createCatalogStore } from "../work-catalog/store.js";
 import { createWorkManagementSync } from "../work-management/sync.js";
 import { prepareDatadogOperation } from "../work-management/datadog.js";
 import { observeDatadogOperation } from "../work-management/recovery.js";
-import type { ClaimObservationTransaction } from "../../extensions/worktree-pool/pool.js";
 import { randomUUID } from "node:crypto";
-import { realpath } from "node:fs/promises";
-import { homedir } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
-import {
-  loadWorktreePoolRuntime,
-  POOL_GIT_MAX_OUTPUT_BYTES,
-  poolGitArguments,
-  type WorktreePoolRuntimeDependencies,
-} from "../../extensions/worktree-pool/runtime.js";
 import { createLifecycleStore } from "../task-lifecycle/beads-store.js";
 import { loadLifecycleConfig } from "../task-lifecycle/config.js";
-import {
-  TaskLifecycleService,
-  type TaskLifecyclePoolPort,
-} from "../task-lifecycle/service.js";
+import { TaskLifecycleService } from "../task-lifecycle/service.js";
 import type { LockOwner } from "../task-lifecycle/types.js";
 import { runBoundedCommand } from "./commands.js";
 import { daemonEnvironment, type DaemonConfig } from "./config.js";
@@ -78,60 +66,8 @@ export async function createDaemonRuntime(
     readWorkManagementConfig: () => loadWorkManagementConfig(config.store),
     readCatalog: () => catalog.read(),
   });
-  const poolDependencies: WorktreePoolRuntimeDependencies = {
-    configPath: config.poolConfigPath,
-    home: env.HOME ?? homedir(),
-    realpath,
-    operationLock,
-    uuid: randomUUID,
-    runGit: (cwd, args) =>
-      runBoundedCommand(config.executables.git, poolGitArguments(cwd, args), {
-        ...commandOptions,
-        maxOutputBytes: POOL_GIT_MAX_OUTPUT_BYTES,
-      }),
-  };
-  const pool: TaskLifecyclePoolPort = {
-    async list(repository) {
-      const runtime = await loadWorktreePoolRuntime(
-        repository === undefined ? [] : [repository],
-        "identity",
-        poolDependencies,
-      );
-      return runtime.pool.list(repository);
-    },
-    async withClaimObservation<T>(
-      repository: string,
-      claimId: string,
-      claimOwner: LockOwner,
-      operation: ClaimObservationTransaction<T>,
-    ) {
-      const runtime = await loadWorktreePoolRuntime(
-        [repository],
-        "identity",
-        poolDependencies,
-      );
-      return runtime.pool.withClaimObservation(
-        repository,
-        claimId,
-        claimOwner,
-        operation,
-      );
-    },
-    async acquire() {
-      throw new Error("reconciliation daemon cannot acquire worktrees");
-    },
-    async release(repository, claimId, claimOwner, transaction) {
-      const runtime = await loadWorktreePoolRuntime(
-        [repository],
-        "identity",
-        poolDependencies,
-      );
-      return runtime.pool.release(repository, claimId, claimOwner, transaction);
-    },
-  };
   const service = new TaskLifecycleService({
     store,
-    pool,
     now: Date.now,
     uuid: randomUUID,
     lifecycleWriteVersion: policy.lifecycleWriteVersion,

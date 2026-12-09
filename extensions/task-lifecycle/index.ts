@@ -1,13 +1,5 @@
 import { createTaskLifecycleRuntime } from "./runtime.js";
 import {
-  registerLifecycleAllocationHook,
-  type AllocationService,
-} from "./allocation-hook.js";
-import {
-  requireAllocationCapability,
-  type AllocationEventBus,
-} from "../worktree-pool/allocation-hook.js";
-import {
   conditionSchema,
   conditionUpdateSchema,
   conditionFromInput,
@@ -50,7 +42,6 @@ import {
   withBeadsEnvironment,
   type BeadsExec,
 } from "../../lib/beads.js";
-import type { AcquireResult } from "../worktree-pool/pool.js";
 import { registerTaskWorkState, type TaskWorkStateApi } from "./work-state.js";
 import {
   readSessionFacts,
@@ -66,11 +57,7 @@ import { registerGitArtifactHooks } from "./git-artifact-hooks.js";
 import { createGitArtifactObserver } from "./git-artifact-observer.js";
 import { classifyTaskToolRequirement } from "../../lib/task-lifecycle/tool-guard.js";
 import { NEXT_STEP_MAX_CHARS } from "../../lib/task-lifecycle/next-step.js";
-import {
-  WorktreeAssociationError,
-  type CloseDispositionInput,
-  type TaskWorktreeAcquireRequest,
-} from "../../lib/task-lifecycle/service.js";
+import { type CloseDispositionInput } from "../../lib/task-lifecycle/service.js";
 import type {
   ArtifactInput,
   ConditionUpdate,
@@ -79,11 +66,10 @@ import type {
   LifecycleCheck,
   LifecycleIssue,
   LockOwner,
-  PreparedWorktreeOperation,
   UpdateTaskInput,
 } from "../../lib/task-lifecycle/types.js";
 
-export interface TaskLifecycleToolService extends AllocationService {
+export interface TaskLifecycleToolService {
   ownedTasksForSession(sessionId: string): Promise<LifecycleIssue[]>;
   block(
     taskId: string,
@@ -176,27 +162,6 @@ export interface TaskLifecycleToolService extends AllocationService {
     limits: { taskLimit: number; checkLimit: number },
   ): Promise<LifecycleIssue[]>;
   refreshSessionActivity(owner: LockOwner): Promise<LifecycleIssue[]>;
-  preflightWorktreeAcquire(
-    request: TaskWorktreeAcquireRequest,
-    owner: LockOwner,
-  ): Promise<void>;
-  recordWorktreeAcquire(
-    request: TaskWorktreeAcquireRequest,
-    acquired: AcquireResult,
-    owner: LockOwner,
-    operationId?: string,
-  ): Promise<LifecycleIssue>;
-  associatedTasksForClaim(claimId: string): Promise<LifecycleIssue[]>;
-  prepareWorktreeRelease(
-    taskId: string,
-    claimId: string,
-    owner: LockOwner,
-    operationId?: string,
-  ): Promise<Extract<PreparedWorktreeOperation, { mode: "release" }>>;
-  finalizeWorktreeRelease(
-    context: Extract<PreparedWorktreeOperation, { mode: "release" }>,
-    owner: LockOwner,
-  ): Promise<LifecycleIssue>;
   activeTasksForSession(sessionId: string): Promise<LifecycleIssue[]>;
   recordObservedArtifacts(
     taskId: string,
@@ -211,15 +176,6 @@ export interface ExtensionContext {
   sessionManager: SessionProjectReader & { getSessionId(): string };
   ui?: { notify(message: string, level: "info" | "warning"): void };
 }
-
-type PendingPoolOperation =
-  | {
-      mode: "acquire";
-      taskId: string;
-      operationId: string;
-      request: TaskWorktreeAcquireRequest;
-    }
-  | Extract<PreparedWorktreeOperation, { mode: "release" }>;
 
 export interface ToolDefinition {
   name: string;
@@ -236,7 +192,7 @@ export interface ToolDefinition {
 }
 
 export interface ExtensionApi {
-  events?: AllocationEventBus;
+  events?: { emit(event: string, data: unknown): void };
   on(
     event: string,
     handler: (event: any, context: ExtensionContext) => unknown,
@@ -364,7 +320,6 @@ export function createTaskLifecycleExtension(
     pi: ExtensionApi & TaskWorkStateApi,
   ): void {
     const v2 = deps.lifecycleWriteVersion === 2;
-    if (v2) registerLifecycleAllocationHook(pi.events, deps.service);
     const ownerFor = (
       context: Pick<ExtensionContext, "sessionManager">,
     ): LockOwner => ({
@@ -376,7 +331,6 @@ export function createTaskLifecycleExtension(
     const operationFor = (id: string, params: { operationId?: string }) =>
       params.operationId ?? id;
     const block = (reason: string) => ({ block: true, reason });
-    const pendingPoolOperations = new Map<string, PendingPoolOperation>();
     const contextClient = createBeadsClient(
       withBeadsEnvironment((command, args) =>
         pi.exec(command, [...args], { timeout: 5000 }),
@@ -796,8 +750,7 @@ export function createTaskLifecycleExtension(
       pi.registerTool({
         name: "task_wait",
         label: "Wait on task",
-        description:
-          "Wait on dependencies or one typed check after explicitly releasing all task worktrees with worktree_release.",
+        description: "Wait on dependencies or one typed check.",
         parameters: objectSchema(
           {
             taskId: taskIdProperty,
@@ -860,7 +813,7 @@ export function createTaskLifecycleExtension(
         name: "task_block",
         label: "Block task",
         description:
-          "Pause owned work on its current condition, or atomically register one. Retains ownership and worktrees. The reason records the work boundary and next action; blocking is not release.",
+          "Pause owned work on its current condition, or atomically register one. Retains ownership. The reason records the work boundary and next action; blocking is not release.",
         parameters: objectSchema(
           {
             taskId: taskIdProperty,
@@ -924,8 +877,8 @@ export function createTaskLifecycleExtension(
       name: "task_defer",
       label: "Defer task",
       description: v2
-        ? "Defer owned work after explicitly releasing its worktrees. Keeps ownership; reopen before further execution and use task_release for a safe ownership handoff."
-        : "Defer the current session's active task after explicitly releasing all task worktrees with worktree_release.",
+        ? "Defer owned work. Keeps ownership; reopen before further execution and use task_release for a safe ownership handoff."
+        : "Defer the current session's active task.",
       parameters: objectSchema(
         {
           taskId: taskIdProperty,
@@ -1054,8 +1007,8 @@ export function createTaskLifecycleExtension(
       name: "task_close",
       label: "Close task",
       description: v2
-        ? "Close owned work with an explicit disposition after releasing worktrees. Completed work must satisfy its completion requirements. Done retains ownership until explicit task_release; it does not permit execution."
-        : "Close a lifecycle task with an explicit disposition after releasing all task worktrees with worktree_release.",
+        ? "Close owned work with an explicit disposition. Completed work must satisfy its completion requirements. Done retains ownership until explicit task_release; it does not permit execution."
+        : "Close a lifecycle task with an explicit disposition.",
       parameters: objectSchema(
         {
           taskId: taskIdProperty,
@@ -1201,21 +1154,6 @@ export function createTaskLifecycleExtension(
     pi.on("tool_call", async (event, context) => {
       const toolName =
         typeof event?.toolName === "string" ? event.toolName : "";
-      if (toolName === "worktree_release" && isRecord(event.input)) {
-        const prepared = await preparePoolRelease(
-          event,
-          context,
-          ownerFor(context),
-          deps.service,
-          v2,
-        );
-        if (prepared !== undefined && "operation" in prepared) {
-          pendingPoolOperations.set(event.toolCallId, prepared.operation);
-          return undefined;
-        }
-        return prepared;
-      }
-
       const requirement = classifyTaskToolRequirement(
         toolName,
         event?.input,
@@ -1239,60 +1177,9 @@ export function createTaskLifecycleExtension(
               `${toolName} requires In-progress work; owned task ${activeTask.id} is ${activeTask.lifecycle?.phase}. Use task_resume for already-approved work (reopen Done/Deferred work first).`,
             );
           return block(
-            toolName === "worktree_acquire"
-              ? "worktree_acquire requires an Active task; claim a task before retrying"
-              : `${toolName} execution requires an Active task; claim a task before retrying`,
+            `${toolName} execution requires an Active task; claim a task before retrying`,
           );
         }
-        // Native v2 allocation owns durable preparation and finalization.
-        if (v2) {
-          if (toolName === "worktree_acquire") {
-            try {
-              requireAllocationCapability(pi.events);
-            } catch {
-              return block(
-                "worktree_acquire allocation boundary is unavailable or incompatible; reload compatible extensions before acquiring",
-              );
-            }
-          }
-          return undefined;
-        }
-        if (
-          toolName !== "worktree_acquire" ||
-          !isRecord(event.input) ||
-          typeof event.toolCallId !== "string"
-        ) {
-          return undefined;
-        }
-        const repository = readNonEmptyString(event.input.repository);
-        const branch = readNonEmptyString(event.input.branch);
-        if (repository === null || branch === null) return undefined;
-        const request: TaskWorktreeAcquireRequest = {
-          taskId: activeTask.id,
-          repository,
-          branch,
-          ...(readNonEmptyString(event.input.startPoint) === null
-            ? {}
-            : { startPoint: event.input.startPoint as string }),
-        };
-        try {
-          await deps.service.preflightWorktreeAcquire(
-            request,
-            ownerFor(context),
-          );
-        } catch (error) {
-          const reason =
-            error instanceof WorktreeAssociationError
-              ? `${error.message}; inspect the exact claim with worktree_list or worktree_repair before retrying`
-              : "unable to verify worktree_acquire lifecycle state";
-          return block(`${reason}; no worktree was allocated`);
-        }
-        pendingPoolOperations.set(event.toolCallId, {
-          mode: "acquire",
-          taskId: activeTask.id,
-          operationId: event.toolCallId,
-          request,
-        });
         return undefined;
       }
       if (
@@ -1334,62 +1221,6 @@ export function createTaskLifecycleExtension(
           ? `session already owns task ${activeTask.id}; explicitly release it before claiming ${requirement.taskId}`
           : `session already owns active task ${activeTask.id}; wait, close, or relinquish it before claiming ${requirement.taskId}`,
       );
-    });
-
-    pi.on("tool_result", async (event, context) => {
-      if (
-        (event?.toolName !== "worktree_acquire" &&
-          event?.toolName !== "worktree_release") ||
-        typeof event.toolCallId !== "string"
-      ) {
-        return undefined;
-      }
-      const operation = pendingPoolOperations.get(event.toolCallId);
-      if (operation === undefined) return undefined;
-      pendingPoolOperations.delete(event.toolCallId);
-      if (event.isError === true) return undefined;
-      if (
-        !isRecord(event.input) ||
-        event.toolName !== `worktree_${operation.mode}`
-      ) {
-        return lifecycleFinalizationError(operation.mode);
-      }
-
-      if (operation.mode === "acquire") {
-        const receipt = readAcquireReceipt(event.details);
-        if (receipt === null) return lifecycleFinalizationError("acquire");
-        try {
-          await deps.service.recordWorktreeAcquire(
-            operation.request,
-            receipt,
-            ownerFor(context),
-            operation.operationId,
-          );
-          return undefined;
-        } catch (error) {
-          return lifecycleFinalizationError(
-            "acquire",
-            {
-              taskId: operation.taskId,
-              claimId: receipt.claimId,
-            },
-            error,
-          );
-        }
-      }
-
-      const released = readReleased(event.details);
-      if (released === null) return lifecycleFinalizationError("release");
-      if (!released) return undefined;
-      try {
-        await deps.service.finalizeWorktreeRelease(
-          operation,
-          ownerFor(context),
-        );
-        return undefined;
-      } catch {
-        return lifecycleFinalizationError("release", operation);
-      }
     });
 
     if (pi.exec !== undefined) {
@@ -1469,156 +1300,6 @@ async function taskForProtectedCall(
       reason: `${toolName} cannot use task ${task.id}: lifecycle version ${task.lifecycle?.version ?? "unknown"} is incompatible with configured writer ${owned ? 2 : 1}`,
     };
   return { task };
-}
-
-async function preparePoolRelease(
-  event: any,
-  context: ExtensionContext,
-  owner: LockOwner,
-  service: TaskLifecycleToolService,
-  owned = false,
-): Promise<
-  | BlockResult
-  | {
-      operation: Extract<PreparedWorktreeOperation, { mode: "release" }>;
-    }
-  | undefined
-> {
-  const claimId = readNonEmptyString(event.input.claimId);
-  if (claimId === null || typeof event.toolCallId !== "string") {
-    return undefined;
-  }
-
-  let associated: LifecycleIssue[];
-  try {
-    associated = await service.associatedTasksForClaim(claimId);
-  } catch {
-    return {
-      block: true,
-      reason: "unable to verify worktree lifecycle association for release",
-    };
-  }
-  if (associated.length === 0) return undefined;
-  if (associated.length > 1) {
-    const ids = associated
-      .map((issue) => issue.id)
-      .sort((left, right) => left.localeCompare(right));
-    return {
-      block: true,
-      reason: `worktree claim ${claimId} is associated with multiple lifecycle tasks: ${ids.join(", ")}; repair lifecycle state before retrying`,
-    };
-  }
-
-  const active = await taskForProtectedCall(
-    "worktree_release",
-    context,
-    service,
-    owned,
-  );
-  if ("block" in active) return active;
-  const task = associated[0];
-  if (active.task === null) {
-    return {
-      block: true,
-      reason: `worktree_release requires active task ${task.id}; claim it before retrying`,
-    };
-  }
-  if (active.task.id !== task.id) {
-    return {
-      block: true,
-      reason: `session owns active task ${active.task.id}, not ${task.id}`,
-    };
-  }
-
-  try {
-    const prepared = await service.prepareWorktreeRelease(
-      task.id,
-      claimId,
-      owner,
-      event.toolCallId,
-    );
-    return { operation: prepared };
-  } catch {
-    return {
-      block: true,
-      reason: "unable to prepare worktree_release lifecycle state",
-    };
-  }
-}
-
-function readNonEmptyString(value: unknown): string | null {
-  return typeof value === "string" && value.length > 0 ? value : null;
-}
-
-function readAcquireReceipt(value: unknown): AcquireResult | null {
-  if (!isRecord(value)) return null;
-  const claimId = readNonEmptyString(value.claimId);
-  const path = readNonEmptyString(value.path);
-  const branch = readNonEmptyString(value.branch);
-  const head = readNonEmptyString(value.head);
-  const startPoint = readNonEmptyString(value.startPoint);
-  const startPointHead = readNonEmptyString(value.startPointHead);
-  const relationship = value.relationship;
-  if (
-    claimId === null ||
-    path === null ||
-    branch === null ||
-    head === null ||
-    startPoint === null ||
-    startPointHead === null ||
-    typeof value.reused !== "boolean" ||
-    typeof value.startPointFetched !== "boolean" ||
-    (relationship !== "equal" &&
-      relationship !== "contains-start-point" &&
-      relationship !== "behind-start-point" &&
-      relationship !== "diverged")
-  ) {
-    return null;
-  }
-  return {
-    claimId,
-    path,
-    branch,
-    reused: value.reused,
-    head,
-    startPoint,
-    startPointHead,
-    startPointFetched: value.startPointFetched,
-    relationship,
-  };
-}
-
-function readReleased(value: unknown): boolean | null {
-  return isRecord(value) && typeof value.released === "boolean"
-    ? value.released
-    : null;
-}
-
-function lifecycleFinalizationError(
-  mode: string,
-  context?: { taskId: string; claimId: string },
-  cause?: unknown,
-) {
-  const text =
-    context === undefined
-      ? `unable to finalize worktree_${mode} lifecycle state`
-      : `worktree_${mode} completed for claim ${context.claimId}, but task ${context.taskId} lifecycle finalization failed; reconcile the task before continuing`;
-  return {
-    content: [
-      {
-        type: "text" as const,
-        text:
-          cause instanceof WorktreeAssociationError
-            ? `${text}. ${cause.message}; inspect the existing claims before another acquire. The allocated worktree was not removed.`
-            : text,
-      },
-    ],
-    details:
-      context === undefined
-        ? { action: mode }
-        : { action: mode, claimId: context.claimId, taskId: context.taskId },
-    isError: true,
-  };
 }
 
 function toolResult(issue: LifecycleIssue) {

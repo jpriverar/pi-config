@@ -25,12 +25,10 @@ export async function configFixture(t: TestContext) {
   const root = await mkdtemp(join(tmpdir(), "reconciler-config-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   await mkdir(join(root, ".beads"));
-  await writeFile(join(root, "pool.json"), "{}");
   await writeFile(join(root, "lifecycle.json"), JSON.stringify(fixturePolicy));
   const raw: Record<string, unknown> = {
     version: 1,
     store: join(root, ".beads"),
-    poolConfigPath: join(root, "pool.json"),
     lifecycleConfigPath: join(root, "lifecycle.json"),
     runtimeRoot: join(root, "runtime"),
     executables: {

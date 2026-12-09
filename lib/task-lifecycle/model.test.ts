@@ -4,13 +4,9 @@ import test from "node:test";
 import {
   adoptLegacyLifecycle,
   attachArtifact,
-  beginWorktreeAcquire,
-  beginWorktreeRelease,
   canonicalizeArtifact,
   claimLifecycle,
   closeLifecycle,
-  completeWorktreeAcquire,
-  completeWorktreeRelease,
   decodeLifecycle,
   deferLifecycle,
   reopenLifecycle,
@@ -305,31 +301,6 @@ test("requires disposition for done and no execution outside active", () => {
   );
 });
 
-test("rejects duplicate unreleased repository and full branch pairs", () => {
-  const lifecycle = baseLifecycle({
-    phase: "active",
-    execution: {
-      sessionId: "session-a",
-      claimedAt: NOW,
-      lastActivityAt: NOW,
-      expiresAt: LATER,
-      resourceSnapshot: { observedAt: NOW, resourceIds: [] },
-    },
-    resources: [
-      resource(),
-      resource({
-        id: "resource-2",
-        claimId: "323e4567-e89b-42d3-a456-426614174002",
-        pathId: "423e4567-e89b-42d3-a456-426614174003",
-      }),
-    ],
-  });
-  assert.throws(
-    () => validateLifecycle(lifecycle, issue("in_progress", lifecycle)),
-    /duplicate unreleased worktree resource.*dd-source.*refs\/heads\/jpriverar\/example/,
-  );
-});
-
 test("adopts legacy issues for read-only presentation", () => {
   const statuses: Array<
     [
@@ -560,131 +531,66 @@ test("historical interrupted-ownership records remain readable", () => {
   validateLifecycle(historical, issue("open", historical));
 });
 
-test("refuses waiting or done transitions while worktrees remain unreleased", () => {
-  const active = baseLifecycle({
-    phase: "active",
-    execution: {
+for (const cleanupState of [
+  "acquiring",
+  "active",
+  "release_pending",
+  "needs_attention",
+] as const) {
+  test(`legacy ${cleanupState} worktree resources do not block wait, close, defer, or reopen`, () => {
+    const legacy = [resource({ cleanupState })];
+    const claimed = claimLifecycle(baseLifecycle({ resources: legacy }), {
+      operationId: "claim-1",
       sessionId: "session-a",
-      claimedAt: NOW,
-      lastActivityAt: NOW,
-      expiresAt: LATER,
-      resourceSnapshot: { observedAt: NOW, resourceIds: ["resource-1"] },
-    },
-    resources: [resource()],
-  });
-  assert.throws(
-    () =>
-      waitLifecycle(active, {
-        operationId: "wait-1",
-        now: LATER,
-        kind: "dependency",
-      }),
-    /unreleased worktree/,
-  );
-  assert.throws(
-    () =>
-      closeLifecycle(
-        { ...active, execution: null },
-        {
-          operationId: "close-1",
-          now: LATER,
-          disposition: {
-            kind: "completed",
-            reason: "Done",
-            at: LATER,
-            evidenceArtifactIds: [],
-          },
-        },
-      ),
-    /unreleased worktree/,
-  );
-});
-
-test("tracks deterministic worktree acquire and release stages", () => {
-  const active = baseLifecycle({
-    phase: "active",
-    execution: {
-      sessionId: "session-a",
-      claimedAt: NOW,
-      lastActivityAt: NOW,
+      now: NOW,
       expiresAt: LATER,
       resourceSnapshot: { observedAt: NOW, resourceIds: [] },
-    },
-  });
-  const acquiring = beginWorktreeAcquire(active, {
-    operationId: "acquire-1",
-    claimId: "claim-1",
-    pathId: "path-1",
-    repository: "DataDog/dd-source",
-    branch: "jpriverar/topic",
-    now: NOW,
-  });
-  assert.equal(acquiring.resources[0].cleanupState, "acquiring");
-  assert.equal(acquiring.resources[0].claimId, "claim-1");
-  assert.equal(acquiring.resources[0].pathId, "path-1");
+    });
+    const waiting = waitLifecycle(claimed, {
+      operationId: "wait-1",
+      now: LATER,
+      kind: "dependency",
+    });
+    assert.equal(waiting.phase, "waiting");
+    assert.deepEqual(waiting.resources, legacy);
+    validateLifecycle(
+      waiting,
+      issue("open", waiting, [
+        { id: "jp-blocker", status: "open", dependencyType: "blocks" },
+      ]),
+    );
 
-  const acquired = completeWorktreeAcquire(acquiring, {
-    operationId: "acquire-1",
-    claimId: "claim-1",
-    path: "/pool/worktree-path-1",
-    head: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-    now: LATER,
-    observation: {
-      state: "active",
-      currentBranch: "refs/heads/jpriverar/topic",
-      head: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-      clean: false,
-      branchProtectsHead: true,
-      evidence: {
-        pathExists: true,
-        registered: true,
-        nativeClaimMatches: true,
-      },
-    },
-  });
-  assert.equal(acquired.resources[0].cleanupState, "active");
-  assert.equal(acquired.resources[0].path, "/pool/worktree-path-1");
-  assert.equal(acquired.artifacts.length, 1);
-  assert.equal(
-    acquired.resources[0].branchArtifactId,
-    acquired.artifacts[0].id,
-  );
-  assert.equal(
-    acquired.artifacts[0].uri,
-    "git://DataDog/dd-source/refs/heads/jpriverar/topic",
-  );
+    const deferred = deferLifecycle(claimed, {
+      operationId: "defer-1",
+      now: LATER,
+      reason: "Later",
+    });
+    assert.equal(deferred.phase, "deferred");
+    const reopened = reopenLifecycle(deferred, {
+      operationId: "reopen-1",
+      now: LATER,
+      reason: "Resume work",
+      hasUnresolvedBlockers: false,
+    });
+    assert.equal(reopened.phase, "actionable");
 
-  const releasePending = beginWorktreeRelease(acquired, {
-    operationId: "release-1",
-    claimId: "claim-1",
-    now: LATER,
-  });
-  assert.equal(releasePending.resources[0].cleanupState, "release_pending");
-  const released = completeWorktreeRelease(releasePending, {
-    operationId: "release-1",
-    claimId: "claim-1",
-    now: LATER,
-  });
-  assert.equal(released.resources[0].cleanupState, "released");
-  assert.equal(released.resources[0].releasedAt, LATER);
-});
-
-test("reopening deferred work still refuses unreleased worktrees", () => {
-  const deferred = baseLifecycle({
-    phase: "deferred",
-    resources: [resource()],
-  });
-  assert.throws(
-    () =>
-      reopenLifecycle(deferred, {
-        operationId: "reopen-deferred",
+    const done = closeLifecycle(
+      { ...claimed, execution: null },
+      {
+        operationId: "close-1",
         now: LATER,
-        reason: "Resume work",
-        hasUnresolvedBlockers: false,
-      }),
-    /requires release of unreleased worktree/,
-  );
-});
+        disposition: {
+          kind: "completed",
+          reason: "Done",
+          at: LATER,
+          evidenceArtifactIds: [],
+        },
+      },
+    );
+    assert.equal(done.phase, "done");
+    validateLifecycle(done, issue("closed", done));
+  });
+}
 
 test("new manual waits retain optional reminders but omit polling", () => {
   const active = claimLifecycle(baseLifecycle(), {

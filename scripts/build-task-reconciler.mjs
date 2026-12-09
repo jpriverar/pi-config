@@ -83,10 +83,7 @@ export async function buildReconciler({ packageRoot = ownRoot } = {}) {
       join(staging, "package.json"),
       JSON.stringify({ type: "module", private: true }),
     );
-    for (const asset of [
-      "extensions/task-lifecycle/config.json",
-      "extensions/worktree-pool/config.json",
-    ]) {
+    for (const asset of ["extensions/task-lifecycle/config.json"]) {
       await mkdir(dirname(join(staging, asset)), { recursive: true });
       await cp(join(packageRoot, asset), join(staging, asset));
     }

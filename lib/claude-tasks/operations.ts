@@ -17,7 +17,6 @@ import {
 } from "../../extensions/task-lifecycle/condition-input.js";
 import type { InvocationIdentity } from "./invocation.js";
 import { executeCatalogOperation, type CatalogOperations } from "./catalog.js";
-import { executeWorktreeOperation, type PoolLoader } from "./worktrees.js";
 
 export interface OperationDependencies {
   service: TaskLifecycleService;
@@ -26,10 +25,6 @@ export interface OperationDependencies {
   now(): number;
   reconcile?(request: ReconcileRequest): Promise<unknown>;
   catalog?: CatalogOperations;
-  worktrees?: {
-    load: PoolLoader;
-    serviceWithForce(force: boolean): TaskLifecycleService;
-  };
   context?(identity: InvocationIdentity): Promise<string>;
 }
 
@@ -129,36 +124,6 @@ export function operationDefinitions(version: 1 | 2): Tool[] {
         scope: { type: "object" },
       },
       ["action"],
-    ),
-    definition(
-      "worktree_list",
-      "Inspect configured managed worktree pools without changing them.",
-      { repository: text },
-      [],
-      true,
-    ),
-    definition(
-      "worktree_acquire",
-      "Acquire an isolated worktree for this conversation's owned active task.",
-      { repository: text, branch: text, startPoint: text, operationId: text },
-      ["repository", "branch"],
-    ),
-    definition(
-      "worktree_release",
-      "Release an exact owned managed claim. force discards local work only when the user explicitly approves it; it never bypasses ownership or inspection.",
-      {
-        repository: text,
-        claimId: text,
-        force: { type: "boolean" },
-        operationId: text,
-      },
-      ["repository", "claimId"],
-    ),
-    definition(
-      "worktree_repair",
-      "Inspect or repair metadata for an owned managed claim without deleting its checkout.",
-      { repository: text, slot: text },
-      ["repository", "slot"],
     ),
     definition(
       "task_create",
@@ -371,7 +336,7 @@ export function isReadOnlyOperation(
   params: Record<string, any>,
 ): boolean {
   return (
-    ["task_list", "task_get", "task_context", "worktree_list"].includes(name) ||
+    ["task_list", "task_get", "task_context"].includes(name) ||
     (name === "work_catalog" &&
       ["list_areas", "list_projects", "get_area", "get_project"].includes(
         params.action,
@@ -442,17 +407,6 @@ export function createOperationExecutor(deps: OperationDependencies) {
         if (!deps.catalog) throw new Error("work catalog is unavailable");
         const { invocationId: _, ...catalogParams } = params;
         return executeCatalogOperation(catalogParams, deps.catalog, owner);
-      }
-      case "worktree_list":
-      case "worktree_acquire":
-      case "worktree_release":
-      case "worktree_repair": {
-        if (!deps.worktrees)
-          throw new Error("managed worktree runtime is unavailable");
-        return executeWorktreeOperation(name, params, owner, operationId, {
-          ...deps.worktrees,
-          service: deps.service,
-        });
       }
       case "task_create":
         return deps.service.create(

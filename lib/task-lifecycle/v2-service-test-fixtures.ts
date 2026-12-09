@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
 import { createLifecycleStore } from "./beads-store.js";
-import { TaskLifecycleService, type TaskLifecyclePoolPort } from "./service.js";
+import { TaskLifecycleService } from "./service.js";
 import type { CheckAdapterRegistry } from "./checks.js";
 import type {
   LifecycleMetadataV2,
@@ -34,7 +34,6 @@ export async function fixture(
   options: {
     serviceVersion?: 1 | 2;
     storeVersion?: 1 | 2;
-    pool?: TaskLifecyclePoolPort;
     checkAdapters?: CheckAdapterRegistry;
     now?: () => number;
     afterUpdate?: (id: string) => void | Promise<void>;
@@ -163,7 +162,6 @@ export async function fixture(
     now: options.now ?? (() => Date.parse(NOW)),
     uuid: () => "op-" + ++sequence,
     executionTimeoutMs: 60_000,
-    pool: options.pool,
     checkAdapters: options.checkAdapters,
     ...(options.serviceVersion === undefined
       ? {}

@@ -126,7 +126,7 @@ test("pending requirements coexist with active work and retained resources", () 
   );
 });
 
-test("unowned and terminal tasks cannot retain worktrees", () => {
+test("unowned and terminal tasks with legacy worktree resources stay readable", () => {
   for (const current of [
     paused({ owner: null, resources: [resource()] }),
     state({ phase: "deferred", owner: OWNER, resources: [resource()] }),
@@ -148,9 +148,8 @@ test("unowned and terminal tasks cannot retain worktrees", () => {
         : current.phase === "deferred"
           ? "deferred"
           : "blocked";
-    assert.throws(
-      () => validateLifecycleV2(current, issue(current, status)),
-      /worktree|resource/,
+    assert.doesNotThrow(() =>
+      validateLifecycleV2(current, issue(current, status)),
     );
   }
 });
@@ -342,17 +341,44 @@ for (const cleanupState of [
   "release_pending",
   "needs_attention",
 ] as const) {
-  test("release rejects worktree state " + cleanupState, () => {
-    const current = withCheck({ resources: [resource({ cleanupState })] });
-    assert.throws(
-      () =>
-        releaseLifecycleV2(current, {
-          ...actor("release"),
-          reason: "Hand off",
-        }),
-      /worktree|resource/,
-    );
-  });
+  test(
+    "legacy worktree state " + cleanupState + " does not block v2 transitions",
+    () => {
+      const legacy = [resource({ cleanupState })];
+      const current = withCheck({ resources: legacy });
+      const parked = deferLifecycleV2(current, {
+        ...actor("defer"),
+        reason: "Park",
+      });
+      assert.equal(parked.phase, "deferred");
+      assert.deepEqual(
+        reopenLifecycleV2(parked, { ...actor("reopen"), reason: "Resume" })
+          .resources,
+        legacy,
+      );
+      const released = releaseLifecycleV2(current, {
+        ...actor("release"),
+        reason: "Hand off",
+      });
+      assert.equal(released.owner, null);
+      assert.deepEqual(released.resources, legacy);
+      const satisfied = withCheck({
+        activeCheck: check({ state: "satisfied" }),
+        resources: legacy,
+      });
+      const done = closeLifecycleV2(satisfied, {
+        ...actor("close"),
+        disposition: {
+          kind: "completed",
+          reason: "Delivered",
+          at: NOW,
+          evidenceArtifactIds: [],
+        },
+      });
+      assert.equal(done.phase, "done");
+      assert.deepEqual(done.resources, legacy);
+    },
+  );
 }
 
 test("old claim and release retries cannot change a later ownership episode", () => {

@@ -2,8 +2,6 @@ import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { readFile, realpath, mkdir, lstat } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
-import { homedir, hostname } from "node:os";
-import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import { createBeadsClient, type BeadsExec } from "../beads.js";
 import { createLifecycleStore } from "../task-lifecycle/beads-store.js";
@@ -24,18 +22,8 @@ import {
   taskTokens,
   taskPaneLabel,
 } from "../../extensions/project-status/herdr-values.js";
-import {
-  loadWorktreePoolRuntime,
-  POOL_GIT_MAX_OUTPUT_BYTES,
-  poolGitArguments,
-} from "../../extensions/worktree-pool/runtime.js";
-import { createTaskPoolPort, type PoolLoader } from "./worktrees.js";
 import { createCatalogService } from "../work-catalog/service.js";
-import {
-  readPrivateJson,
-  writePrivateJson,
-  localPidState,
-} from "../task-reconciler/files.js";
+import { readPrivateJson, writePrivateJson } from "../task-reconciler/files.js";
 import { persistSessionWorkScope } from "../session-project.js";
 import type { WorkScope } from "../work-catalog/model.js";
 
@@ -43,7 +31,6 @@ export interface ClaudeTaskConfig {
   version: 1;
   store: string;
   lifecycleConfigPath: string;
-  poolConfigPath: string;
   stateDirectory: string;
 }
 
@@ -62,8 +49,6 @@ export async function createClaudeRuntime(
   const policy = loadLifecycleConfig(config.lifecycleConfigPath);
   const policyHash = createHash("sha256")
     .update(await readFile(config.lifecycleConfigPath))
-    .update("\0")
-    .update(await readFile(config.poolConfigPath))
     .digest("hex");
   const exec: BeadsExec = async (command, args, options) => {
     if (signal?.aborted)
@@ -109,43 +94,6 @@ export async function createClaudeRuntime(
     readCatalog: () => catalog.read(),
     readWorkManagementConfig: () => loadWorkManagementConfig(storePath),
   });
-  const load: PoolLoader = (repository, purpose) =>
-    loadWorktreePoolRuntime(repository ? [repository] : [], purpose, {
-      configPath: config.poolConfigPath,
-      home: homedir(),
-      realpath,
-      uuid: randomUUID,
-      operationLock: {
-        hostname: hostname(),
-        now: Date.now,
-        sleep,
-        isPidAlive: localPidState,
-        timeoutMs: 5000,
-      },
-      runGit: async (cwd, args) => {
-        signal?.throwIfAborted();
-        try {
-          const result = await promisify(execFile)(
-            "git",
-            poolGitArguments(cwd, args),
-            { signal, timeout: 120_000, maxBuffer: POOL_GIT_MAX_OUTPUT_BYTES },
-          );
-          return { code: 0, ...result };
-        } catch (error) {
-          const failed = error as {
-            code?: unknown;
-            stdout?: string;
-            stderr?: string;
-            message?: string;
-          };
-          return {
-            code: typeof failed.code === "number" ? failed.code : 1,
-            stdout: failed.stdout ?? "",
-            stderr: failed.stderr || failed.message || "Git command failed",
-          };
-        }
-      },
-    });
   const serviceDependencies = {
     store,
     now: Date.now,
@@ -156,17 +104,7 @@ export async function createClaudeRuntime(
     prPollIntervalMs: policy.prPollIntervalMs,
     maxBackoffMs: policy.maxBackoffMs,
   };
-  const service = new TaskLifecycleService({
-    ...serviceDependencies,
-    pool: createTaskPoolPort(load),
-  });
-  const serviceWithForce = (force: boolean) =>
-    force
-      ? new TaskLifecycleService({
-          ...serviceDependencies,
-          pool: createTaskPoolPort(load, true),
-        })
-      : service;
+  const service = new TaskLifecycleService(serviceDependencies);
   const catalogService = createCatalogService({
     store: catalog,
     client: beads,
@@ -305,7 +243,6 @@ export async function createClaudeRuntime(
       lifecycleVersion: policy.lifecycleWriteVersion ?? 1,
       now: Date.now,
       context: refreshContext,
-      worktrees: { load, serviceWithForce },
       catalog: {
         service: catalogService,
         select,
@@ -332,12 +269,7 @@ function parseConfig(value: unknown): ClaudeTaskConfig {
   const config = value as Record<string, unknown>;
   if (config.version !== 1)
     throw new Error("Claude task config version must be 1");
-  const paths = [
-    "store",
-    "lifecycleConfigPath",
-    "poolConfigPath",
-    "stateDirectory",
-  ];
+  const paths = ["store", "lifecycleConfigPath", "stateDirectory"];
   for (const name of paths) {
     if (typeof config[name] !== "string" || !isAbsolute(config[name]))
       throw new Error(
@@ -345,7 +277,12 @@ function parseConfig(value: unknown): ClaudeTaskConfig {
       );
   }
   for (const name of Object.keys(config)) {
-    if (name !== "version" && !paths.includes(name))
+    // poolConfigPath is accepted and ignored so configs written before the pool was removed still load.
+    if (
+      name !== "version" &&
+      name !== "poolConfigPath" &&
+      !paths.includes(name)
+    )
       throw new Error(`unknown Claude task config field ${name}`);
   }
   return config as unknown as ClaudeTaskConfig;

@@ -243,8 +243,8 @@ test("ownership uniqueness includes existing v2 Done records", () => {
   assert.match(plan.diagnostics.join("\n"), /owns multiple tasks/);
 });
 
-test("resource ambiguity blocks the plan instead of transferring evidence", () => {
-  const source = issue();
+test("an unreleased legacy resource no longer blocks the plan and is carried over", () => {
+  const source = checked("active");
   source.lifecycle!.resources = [
     {
       id: "resource",
@@ -261,8 +261,12 @@ test("resource ambiguity blocks the plan instead of transferring evidence", () =
       cleanupState: "acquiring",
     },
   ];
-  const plan = planLifecycleV2Migration([source], {});
-  assert.match(plan.diagnostics.join("\n"), /resource.*acquiring/);
+  const plan = planLifecycleV2Migration([source], completion);
+  assert.deepEqual(plan.diagnostics, []);
+  assert.deepEqual(
+    plan.proposals[0].lifecycle.resources,
+    source.lifecycle!.resources,
+  );
 });
 
 test("review fingerprint binds all input records and classification rationale", () => {
@@ -486,17 +490,6 @@ test("conversion keeps nonempty artifacts, resource records and historical obser
   assert.deepEqual(plan.diagnostics, []);
   for (const key of ["artifacts", "resources", "checkHistory"] as const)
     assert.deepEqual(plan.proposals[0].lifecycle[key], source.lifecycle![key]);
-});
-
-test("duplicate native resource identities block the entire migration", async () => {
-  const { resource } = await import("./v2-test-fixtures.js");
-  const one = issue(),
-    two = issue("jp-two");
-  (two.lifecycle as LifecycleMetadataV1).execution!.sessionId = "other-owner";
-  one.lifecycle!.resources = [resource()];
-  two.lifecycle!.resources = [resource({ id: "other-resource" })];
-  const plan = planLifecycleV2Migration([one, two], {});
-  assert.match(plan.diagnostics.join("\n"), /resource identity.*shared/);
 });
 
 test("an uncertain native write reports verified conversions and never retries or rolls back", async (t) => {

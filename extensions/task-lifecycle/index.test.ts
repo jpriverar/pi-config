@@ -109,27 +109,8 @@ function harness(overrides: Partial<TaskLifecycleExtensionDependencies> = {}) {
   const guardState = {
     activeTasks: [] as LifecycleIssue[],
     activeTaskLookupError: null as Error | null,
-    associatedTasks: [] as LifecycleIssue[],
-    associationLookupError: null as Error | null,
-    finalizationError: null as Error | null,
   };
   const service = {
-    async prepareWorktreeAcquire(...args: any[]) {
-      calls.push({ name: "prepareWorktreeAcquire", args });
-      return {
-        version: 1,
-        mode: "acquire",
-        taskId: args[0].taskId,
-        operationId: args[2],
-        repository: "repo",
-        claimId: "claim",
-        pathId: "path",
-      } as const;
-    },
-    async finalizeWorktreeAcquire(...args: any[]) {
-      calls.push({ name: "finalizeWorktreeAcquire", args });
-      return normalizedIssue();
-    },
     async ownedTasksForSession(...args: any[]) {
       calls.push({ name: "ownedTasksForSession", args });
       if (guardState.activeTaskLookupError)
@@ -222,43 +203,8 @@ function harness(overrides: Partial<TaskLifecycleExtensionDependencies> = {}) {
       return [];
     },
 
-    async preflightWorktreeAcquire(...args: any[]) {
-      calls.push({ name: "preflightWorktreeAcquire", args });
-    },
-    async recordWorktreeAcquire(...args: any[]) {
-      calls.push({ name: "recordWorktreeAcquire", args });
-      if (guardState.finalizationError !== null) {
-        throw guardState.finalizationError;
-      }
-      return normalizedIssue();
-    },
     async recordObservedArtifacts(...args: any[]) {
       calls.push({ name: "recordObservedArtifacts", args });
-      return normalizedIssue();
-    },
-    async associatedTasksForClaim(...args: any[]) {
-      calls.push({ name: "associatedTasksForClaim", args });
-      if (guardState.associationLookupError !== null) {
-        throw guardState.associationLookupError;
-      }
-      return guardState.associatedTasks;
-    },
-    async prepareWorktreeRelease(...args: any[]) {
-      calls.push({ name: "prepareWorktreeRelease", args });
-      return {
-        version: 1,
-        mode: "release",
-        taskId: args[0],
-        operationId: args[3],
-        claimId: args[1],
-        repository: "repo",
-      } as const;
-    },
-    async finalizeWorktreeRelease(...args: any[]) {
-      calls.push({ name: "finalizeWorktreeRelease", args });
-      if (guardState.finalizationError !== null) {
-        throw guardState.finalizationError;
-      }
       return normalizedIssue();
     },
     async activeTasksForSession(
@@ -1068,300 +1014,6 @@ test("fails protected calls closed for ambiguous ownership and store errors", as
     JSON.stringify(failed),
     /private task content|raw stderr/,
   );
-});
-
-test("requires an Active task and prepares ordinary pool acquisition", async () => {
-  const h = harness();
-  const guard = h.handlers.get("tool_call")![0];
-  const input: Record<string, unknown> = {
-    repository: "repo",
-    branch: "topic",
-  };
-
-  assert.deepEqual(
-    await guard(
-      { toolCallId: "acquire-call", toolName: "worktree_acquire", input },
-      h.context,
-    ),
-    {
-      block: true,
-      reason:
-        "worktree_acquire requires an Active task; claim a task before retrying",
-    },
-  );
-
-  h.guardState.activeTasks = [activeIssue("jp-a")];
-  assert.equal(
-    await guard(
-      { toolCallId: "acquire-call", toolName: "worktree_acquire", input },
-      h.context,
-    ),
-    undefined,
-  );
-  assert.deepEqual(input, {
-    repository: "repo",
-    branch: "topic",
-  });
-  assert.equal(
-    h.calls.some((call) => call.name === "prepareWorktreeAcquire"),
-    false,
-  );
-});
-
-test("records successful acquisition against the task captured at tool_call", async () => {
-  const h = harness();
-  const acquire = {
-    toolCallId: "acquire-call",
-    toolName: "worktree_acquire",
-    input: {
-      repository: "repo",
-      branch: "topic",
-      startPoint: "origin/main",
-    },
-  };
-  h.guardState.activeTasks = [activeIssue("jp-a")];
-  await h.handlers.get("tool_call")![0](acquire, h.context);
-  h.guardState.activeTasks = [activeIssue("jp-b")];
-
-  const receipt = {
-    claimId: "claim-1",
-    path: "/tmp/worktree",
-    branch: "topic",
-    reused: false,
-    head: "abc123",
-    startPoint: "origin/main",
-    startPointHead: "abc123",
-    startPointFetched: true,
-    relationship: "equal",
-  };
-  assert.equal(
-    await h.handlers.get("tool_result")![0](
-      { ...acquire, details: receipt, isError: false },
-      h.context,
-    ),
-    undefined,
-  );
-
-  const recorded = h.calls.find(
-    (call) => call.name === "recordWorktreeAcquire",
-  )!;
-  assert.deepEqual(recorded.args[0], {
-    taskId: "jp-a",
-    repository: "repo",
-    branch: "topic",
-    startPoint: "origin/main",
-  });
-  assert.deepEqual(recorded.args[1], receipt);
-  assert.equal(recorded.args[3], "acquire-call");
-
-  const count = h.calls.length;
-  await h.handlers.get("tool_result")![0](
-    { ...acquire, details: receipt, isError: false },
-    h.context,
-  );
-  assert.equal(h.calls.length, count);
-});
-
-test("rejects a malformed successful acquire receipt without mutation", async () => {
-  const h = harness();
-  const acquire = {
-    toolCallId: "acquire-call",
-    toolName: "worktree_acquire",
-    input: { repository: "repo", branch: "topic" },
-  };
-  h.guardState.activeTasks = [activeIssue("jp-a")];
-  await h.handlers.get("tool_call")![0](acquire, h.context);
-  const count = h.calls.length;
-
-  assert.deepEqual(
-    await h.handlers.get("tool_result")![0](
-      {
-        ...acquire,
-        details: { claimId: "claim-1", path: "/tmp/worktree" },
-        isError: false,
-      },
-      h.context,
-    ),
-    {
-      content: [
-        {
-          type: "text",
-          text: "unable to finalize worktree_acquire lifecycle state",
-        },
-      ],
-      details: { action: "acquire" },
-      isError: true,
-    },
-  );
-  assert.equal(h.calls.length, count);
-});
-
-test("prepares associated release and preserves recovery operations", async () => {
-  const h = harness();
-  const guard = h.handlers.get("tool_call")![0];
-  h.guardState.activeTasks = [activeIssue("jp-a")];
-  h.guardState.associatedTasks = [activeIssue("jp-a")];
-  const input: Record<string, unknown> = {
-    repository: "repo",
-    claimId: "claim-1",
-  };
-
-  assert.equal(
-    await guard(
-      { toolCallId: "release-call", toolName: "worktree_release", input },
-      h.context,
-    ),
-    undefined,
-  );
-  assert.deepEqual(input, {
-    repository: "repo",
-    claimId: "claim-1",
-  });
-  assert.equal(
-    await guard({ toolName: "worktree_list", input: {} }, h.context),
-    undefined,
-  );
-  assert.equal(
-    await guard({ toolName: "worktree_repair", input: {} }, h.context),
-    undefined,
-  );
-
-  const recovery = harness();
-  assert.equal(
-    await recovery.handlers.get("tool_call")![0](
-      {
-        toolName: "worktree_release",
-        input: { claimId: "unassociated" },
-      },
-      recovery.context,
-    ),
-    undefined,
-  );
-});
-
-test("fails associated release closed for foreign, ambiguous, or unknown ownership", async () => {
-  const release = {
-    toolCallId: "release-call",
-    toolName: "worktree_release",
-    input: { repository: "repo", claimId: "claim-1" },
-  };
-
-  const foreign = harness();
-  foreign.guardState.activeTasks = [activeIssue("jp-b")];
-  foreign.guardState.associatedTasks = [activeIssue("jp-a")];
-  assert.deepEqual(
-    await foreign.handlers.get("tool_call")![0](release, foreign.context),
-    { block: true, reason: "session owns active task jp-b, not jp-a" },
-  );
-
-  const ambiguous = harness();
-  ambiguous.guardState.associatedTasks = [
-    activeIssue("jp-z"),
-    activeIssue("jp-a"),
-  ];
-  assert.deepEqual(
-    await ambiguous.handlers.get("tool_call")![0](release, ambiguous.context),
-    {
-      block: true,
-      reason:
-        "worktree claim claim-1 is associated with multiple lifecycle tasks: jp-a, jp-z; repair lifecycle state before retrying",
-    },
-  );
-
-  const unavailable = harness();
-  unavailable.guardState.associationLookupError = new Error(
-    "private task data and raw stderr",
-  );
-  const result = await unavailable.handlers.get("tool_call")![0](
-    release,
-    unavailable.context,
-  );
-  assert.deepEqual(result, {
-    block: true,
-    reason: "unable to verify worktree lifecycle association for release",
-  });
-  assert.doesNotMatch(JSON.stringify(result), /private task data|raw stderr/);
-});
-
-test("finalizes correlated release results and skips failures", async () => {
-  const h = harness();
-  const guard = h.handlers.get("tool_call")![0];
-  const finalize = h.handlers.get("tool_result")![0];
-  h.guardState.activeTasks = [activeIssue("jp-a")];
-  h.guardState.associatedTasks = [activeIssue("jp-a")];
-  const release = {
-    toolCallId: "release-call",
-    toolName: "worktree_release",
-    input: { repository: "repo", claimId: "claim-1" },
-  };
-  await guard(release, h.context);
-  await finalize(
-    {
-      ...release,
-      details: { released: true, path: "/tmp/worktree" },
-      isError: false,
-    },
-    h.context,
-  );
-  assert.equal(h.calls.at(-1)?.name, "finalizeWorktreeRelease");
-
-  const acquire = {
-    toolCallId: "failed-acquire",
-    toolName: "worktree_acquire",
-    input: { repository: "repo", branch: "topic" },
-  };
-  await guard(acquire, h.context);
-  const count = h.calls.length;
-  await finalize({ ...acquire, details: null, isError: true }, h.context);
-  assert.equal(h.calls.length, count);
-
-  const refused = { ...release, toolCallId: "refused-release" };
-  await guard(refused, h.context);
-  const preparedCount = h.calls.length;
-  await finalize(
-    {
-      ...refused,
-      details: { released: false, path: "/tmp/worktree" },
-      isError: false,
-    },
-    h.context,
-  );
-  assert.equal(h.calls.length, preparedCount);
-});
-
-test("returns a curated error when pool result finalization fails", async () => {
-  const h = harness();
-  h.guardState.activeTasks = [activeIssue("jp-a")];
-  h.guardState.associatedTasks = [activeIssue("jp-a")];
-  const release = {
-    toolCallId: "release-call",
-    toolName: "worktree_release",
-    input: { repository: "repo", claimId: "claim-1" },
-  };
-  await h.handlers.get("tool_call")![0](release, h.context);
-  h.guardState.finalizationError = new Error(
-    "private task data and raw stderr",
-  );
-  const result = await h.handlers.get("tool_result")![0](
-    {
-      ...release,
-      details: { released: true, path: "/tmp/worktree" },
-      isError: false,
-    },
-    h.context,
-  );
-
-  assert.deepEqual(result, {
-    content: [
-      {
-        type: "text",
-        text: "worktree_release completed for claim claim-1, but task jp-a lifecycle finalization failed; reconcile the task before continuing",
-      },
-    ],
-    details: { action: "release", claimId: "claim-1", taskId: "jp-a" },
-    isError: true,
-  });
-  assert.doesNotMatch(JSON.stringify(result), /private task data|raw stderr/);
 });
 
 test("activity and shutdown stay local without automatic reconciliation", async () => {
@@ -2662,15 +2314,6 @@ for (const phase of ["actionable", "waiting", "deferred", "done"] as const) {
       true,
     );
     assert.equal(
-      (
-        (await guard(
-          { toolName: "worktree_acquire", input: {} },
-          h.context,
-        )) as any
-      )?.block,
-      true,
-    );
-    assert.equal(
       await guard(
         { toolName: "task_claim", input: { taskId: "jp-1" } },
         h.context,
@@ -2698,23 +2341,6 @@ for (const phase of ["actionable", "waiting", "deferred", "done"] as const) {
     );
   });
 }
-
-test("v2 cleanup uses ownership rather than current execution", async () => {
-  const h = harness({ lifecycleWriteVersion: 2 });
-  const issue = retainedIssue("waiting");
-  h.guardState.activeTasks = [issue];
-  h.guardState.associatedTasks = [issue];
-  const result = await h.handlers.get("tool_call")![0](
-    {
-      toolName: "worktree_release",
-      toolCallId: "cleanup",
-      input: { repository: "repo", claimId: "claim" },
-    },
-    h.context,
-  );
-  assert.equal(result, undefined);
-  assert.ok(h.calls.some((c) => c.name === "prepareWorktreeRelease"));
-});
 
 for (const action of ["claim", "release"] as const) {
   test(`uncertain v2 ${action} refreshes committed facts without reporting success`, async () => {
@@ -2771,7 +2397,7 @@ test("owned paused execution refusal directs explicit continuation rather than a
   const h = harness({ lifecycleWriteVersion: 2 });
   h.guardState.activeTasks = [retainedIssue("waiting")];
   const result = (await h.handlers.get("tool_call")![0](
-    { toolName: "worktree_acquire", input: {} },
+    { toolName: "subagent", input: { agent: "worker", task: "Work" } },
     h.context,
   )) as any;
   assert.match(result.reason, /task_resume/);
@@ -2828,27 +2454,4 @@ test("v2 close retains the working identity until an explicit committed release"
       h.context,
     );
   assert.equal(JSON.stringify(marker()).includes("jp-1"), false);
-});
-
-test("v2 refuses an old pool boundary rather than falling back to result-only bookkeeping", async () => {
-  const h = harness({ lifecycleWriteVersion: 2 });
-  h.guardState.activeTasks = [retainedIssue("active")];
-  const result = (await h.handlers.get("tool_call")![0](
-    {
-      toolName: "worktree_acquire",
-      toolCallId: "acquire",
-      input: { repository: "repo", branch: "jpriverar/branch" },
-    },
-    h.context,
-  )) as any;
-  assert.equal(result?.block, true);
-  assert.match(result.reason, /boundary.*unavailable|incompatible/);
-  assert.equal(
-    h.calls.some(
-      (call) =>
-        call.name === "prepareWorktreeAcquire" ||
-        call.name === "preflightWorktreeAcquire",
-    ),
-    false,
-  );
 });

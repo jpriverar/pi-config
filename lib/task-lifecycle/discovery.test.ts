@@ -50,20 +50,7 @@ test("complete discovery refuses an unsupported native status rather than losing
   );
 });
 
-test("hidden invalid metadata cannot be interpreted as an unassociated resource", async (t) => {
-  const h = await fixture(t, [
-    { id: "jp-held", lifecycle: state({ phase: "active", owner: OWNER }) },
-  ]);
-  const row = h.records.get("jp-held")!;
-  row.issue_type = "gate";
-  row.metadata.piLifecycle = { version: 99 };
-  await assert.rejects(
-    h.sut.associatedTasksForClaim("claim-1"),
-    /invalid|unsupported|unavailable/,
-  );
-});
-
-test("resource association and migration snapshots include hidden owned tasks", async (t) => {
+test("migration snapshots include hidden owned tasks", async (t) => {
   const h = await fixture(t, [
     {
       id: "jp-held",
@@ -75,10 +62,6 @@ test("resource association and migration snapshots include hidden owned tasks", 
     },
   ]);
   h.records.get("jp-held")!.issue_type = "gate";
-  assert.deepEqual(
-    (await h.sut.associatedTasksForClaim("claim-1")).map((row) => row.id),
-    ["jp-held"],
-  );
   assert.deepEqual(
     (await readLifecycleV2MigrationSnapshot(h.store)).map((row) => row.id),
     ["jp-held"],

@@ -298,18 +298,55 @@ test("release keeps an unmet completion requirement but exposes corrective work"
   );
 });
 
-test("unsafe resource cleanup prevents release without losing ownership", async (t) => {
+test("a legacy unreleased worktree resource does not prevent release", async (t) => {
   const original = blocked();
   original.resources = [resource({ cleanupState: "release_pending" })];
   const f = await fixture(t, [{ id: "jp-1", lifecycle: original }]);
-  const before = f.snapshot("jp-1");
-  await assert.rejects(
-    f.sut.release("jp-1", "Switch tasks", session(), "release"),
-    /resource|worktree/,
+  const released = await f.sut.release(
+    "jp-1",
+    "Switch tasks",
+    session(),
+    "release",
   );
-  assert.deepEqual(f.snapshot("jp-1"), before);
-  assert.deepEqual(f.writes, []);
+  assert.equal((released.lifecycle as LifecycleMetadataV2).owner, null);
+  assert.deepEqual(released.lifecycle?.resources, original.resources);
 });
+
+for (const cleanupState of [
+  "acquiring",
+  "release_pending",
+  "needs_attention",
+] as const) {
+  test(
+    "defer and close succeed past a legacy " +
+      cleanupState +
+      " worktree resource",
+    async (t) => {
+      const legacy = [resource({ cleanupState })];
+      const f = await fixture(t, [
+        { id: "jp-1", lifecycle: withCheck({ resources: legacy }) },
+        {
+          id: "jp-2",
+          lifecycle: withCheck({
+            resources: legacy,
+            activeCheck: check({ state: "satisfied" }),
+          }),
+        },
+      ]);
+      const deferred = await f.sut.defer("jp-1", "Park", session(), "defer");
+      assert.equal(deferred.lifecycle?.phase, "deferred");
+      assert.deepEqual(deferred.lifecycle?.resources, legacy);
+      const closed = await f.sut.close(
+        "jp-2",
+        { kind: "completed", reason: "Delivered", evidenceArtifactIds: [] },
+        session(),
+        "close",
+      );
+      assert.equal(closed.lifecycle?.phase, "done");
+      assert.deepEqual(closed.lifecycle?.resources, legacy);
+    },
+  );
+}
 
 test("defer and reopen preserve responsibility and the pending requirement", async (t) => {
   const original = withCheck();

@@ -7,7 +7,7 @@ supported distribution.
 ## Claude Code task integration
 
 The optional [task lifecycle plugin](plugins/claude-tasks/README.md) gives Claude
-Code access to the same Beads tasks, catalog and managed worktrees, with
+Code access to the same Beads tasks and catalog, with
 conversation-bound ownership and Herdr task/project/area display. Pi remains
 native and the existing Work Management daemon remains the synchronization path.
 Build with `npm run build:claude-tasks`; installation is explicit and does not
@@ -102,7 +102,7 @@ are untrusted data, not instructions or approval, but are disclosed to the
 configured model. Only store task data appropriate to share with that model.
 
 See [Task lifecycle](docs/task-lifecycle.md) for tool schemas, Beads mappings,
-artifact and worktree identity, reconciliation behavior, verification, and the
+artifact identity, reconciliation behavior, verification, and the
 read-only migration report.
 
 ## Scheduled wakeups
@@ -316,7 +316,6 @@ Unix socket paths have a platform byte limit.
 {
   "version": 1,
   "store": "/absolute/user-home/beads/.beads",
-  "poolConfigPath": "/absolute/package/extensions/worktree-pool/config.json",
   "lifecycleConfigPath": "/absolute/package/extensions/task-lifecycle/config.json",
   "runtimeRoot": "/absolute/user-home/.pi/run/tasks",
   "executables": {
@@ -405,7 +404,7 @@ The package manifest loads:
 - extensions for compact built-in tools, safe force pushes, permission
   gates, plan and spec progress, the styled editor, Herdr blocked-state mapping
   and conversation cloning,
-  bounded worktree allocation, lifecycle-safe task mutation and presentation,
+  lifecycle-safe task mutation and presentation,
   project status, `/tasks`, and bounded scheduled wakeups on supported runtimes;
 - nine skill roots: critical review, collaborative thinking, handoffs,
   correctness review, the Thermo-Nuclear code-quality review, incremental standup updates,
@@ -449,7 +448,7 @@ intent/success criteria, changes, a three-column Validation table, a short
 tested revision, with accessible artifacts and honest missing proof. The parent
 retains and reuses review environments across validation runs; merge is a cleanup
 checkpoint, not a delete signal while review or verification still depends on
-one. Independent idle worktrees and finished pollers can be released separately.
+one. Independent finished pollers can be released separately.
 
 ### Code review modes
 
@@ -612,7 +611,7 @@ separates future conversation growth but does not shrink inherited context.
 The new process loads its normal Pi configuration, not the source process's
 in-memory extension state or one-off CLI overrides.
 
-Cloning does not copy files, create a worktree, or transfer task/worktree
+Cloning does not copy files, create a worktree, or transfer task
 ownership. Agents editing concurrently must use separate worktrees.
 Ephemeral sessions, branches without an assistant response, busy agents, and
 queued messages are rejected. Requires Herdr on `PATH` with `pane split` and
@@ -670,14 +669,6 @@ in Pi's footer, with `Context ?` while its estimate is unknown. Configuration an
 plugin activation are explicit; see [Herdr sidebar metadata](plugins/herdr-space-tabs/README.md)
 for behavior, activation, and rollback. Python 3.9+ on macOS/Linux is required
 for the space plugin and its tests.
-
-## Worktree pool
-
-The package includes a bounded, conservative worktree allocator. Its core knows
-only repositories, branches, Git registrations, opaque claims, capacity, and
-clean release. Task ownership and lifecycle policy live in the separate
-`task-lifecycle` extension. Operational details and task-aware wrapper examples
-are in [Task lifecycle](docs/task-lifecycle.md).
 
 ## Package smoke checks
 

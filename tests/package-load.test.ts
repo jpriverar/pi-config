@@ -20,7 +20,6 @@ const publicResources = {
     "./extensions/herdr-clone/index.ts",
     "./extensions/session-clear/index.ts",
     "./extensions/wakeups/index.ts",
-    "./extensions/worktree-pool/index.ts",
     "./extensions/task-lifecycle/index.ts",
     "./extensions/project-status/index.ts",
     "./extensions/tasks-overlay/index.ts",
@@ -183,10 +182,6 @@ test("imports and registers every manifest extension without collisions", async 
     "task_update",
     "task_wait",
     "work_catalog",
-    "worktree_acquire",
-    "worktree_list",
-    "worktree_release",
-    "worktree_repair",
     "write",
   ]);
   for (const command of [

@@ -60,7 +60,7 @@ function mergeGate(overrides: Partial<LifecycleMetadataV2> = {}) {
   });
 }
 
-test("service persists manual success for cleanup and never polls it again", async (t) => {
+test("service closes on manual success despite a legacy worktree resource and never polls it again", async (t) => {
   const original = withCheck({
     resources: [resource()],
     activeCheck: check({ onSatisfied: "close" }),
@@ -79,9 +79,7 @@ test("service persists manual success for cleanup and never polls it again", asy
   const saved = await f.sut.reconcileTask("jp-1", session("daemon"), {
     manualOutcome: "satisfied",
   });
-  assert.equal(saved.lifecycle?.phase, "actionable");
-  assert.equal(saved.lifecycle?.activeCheck?.state, "satisfied");
-  assert.equal(saved.lifecycle?.activeCheck?.nextCheckAt, null);
+  assert.equal(saved.lifecycle?.phase, "done");
   assert.deepEqual(saved.lifecycle?.resources, original.resources);
   assert.deepEqual((saved.lifecycle as LifecycleMetadataV2).owner, OWNER);
   await f.sut.reconcileTask("jp-1", session("daemon"));
@@ -184,7 +182,7 @@ for (const phase of ["active", "waiting"] as const) {
   });
 }
 
-test("v2 scheduling includes owned Ready checks and pending resources but not repeated satisfied polling", () => {
+test("v2 scheduling includes owned Ready checks but not legacy resources or repeated satisfied polling", () => {
   const active = mergeGate();
   const ready = mergeGate({ phase: "actionable" });
   const late = paused(mergeGate());
@@ -199,14 +197,14 @@ test("v2 scheduling includes owned Ready checks and pending resources but not re
     phase: "actionable",
     activeCheck: { ...late.activeCheck! },
   });
-  const manualResources = paused(
+  const legacyResources = paused(
     withCheck({
       resources: [
         resource({ cleanupState: "acquiring", path: null, acquiredAt: null }),
       ],
     }),
   );
-  const issues = [active, ready, late, satisfiedReady, manualResources].map(
+  const issues = [active, ready, late, satisfiedReady, legacyResources].map(
     (current, index) => ({
       ...issue(current, nativeStatusV2(current)),
       id: "jp-" + index,
@@ -217,12 +215,7 @@ test("v2 scheduling includes owned Ready checks and pending resources but not re
     "jp-0",
     "jp-1",
     "jp-2",
-    "jp-4",
   ]);
-  assert.deepEqual(
-    due.find((candidate) => candidate.taskId === "jp-4")?.reasons,
-    ["resource"],
-  );
   assert.deepEqual(
     selectDueCandidates(issues, new Map(), Date.parse(NOW), 1),
     [],

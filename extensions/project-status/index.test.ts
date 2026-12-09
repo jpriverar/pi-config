@@ -1458,7 +1458,7 @@ test("complete ownership discovery does not add native-hidden work to backlog co
   );
 });
 
-test("owned successful work with retained resources has an explicit cleanup header", async () => {
+test("owned successful work with a legacy worktree resource shows ordinary resume", async () => {
   const row = await ownedV2("actionable");
   const { resource, NOW } = await import(
     "../../lib/task-lifecycle/v2-test-fixtures.js"
@@ -1480,5 +1480,5 @@ test("owned successful work with retained resources has an explicit cleanup head
     issues: [row],
   });
   await start(h);
-  assert.match(h.renderHeader(240), /Ready.*cleanup required/i);
+  assert.doesNotMatch(h.renderHeader(240), /cleanup/i);
 });

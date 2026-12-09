@@ -1,8 +1,5 @@
 import { ALL_PROJECT_ISSUE_STATUSES } from "../../lib/project-management.js";
-import {
-  lifecycleStatusLabel,
-  requiresCompletionCleanup,
-} from "../../lib/task-lifecycle/presentation.js";
+import { lifecycleStatusLabel } from "../../lib/task-lifecycle/presentation.js";
 import type {
   ExtensionAPI,
   ExtensionContext,
@@ -119,11 +116,7 @@ export default function projectStatus(
           title: issue.title,
           status:
             issue.lifecycle?.version === 2
-              ? (lifecycleStatusLabel(
-                  issue.lifecycle.phase,
-                  true,
-                  requiresCompletionCleanup(issue.lifecycle),
-                ) ?? undefined)
+              ? (lifecycleStatusLabel(issue.lifecycle.phase, true) ?? undefined)
               : undefined,
           workstream:
             selection.kind === "legacy"

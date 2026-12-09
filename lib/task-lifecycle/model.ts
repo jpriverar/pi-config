@@ -147,7 +147,6 @@ export function validateLifecycle(
       lifecycle.waiting !== null,
       "phase waiting requires exactly one waiting subtype",
     );
-    requireNoUnreleasedWorktrees(lifecycle);
     if (lifecycle.waiting?.kind === "dependency") {
       requireInvariant(
         issue.status === "open",
@@ -206,7 +205,6 @@ export function validateLifecycle(
       lifecycle.activeCheck === null,
       "phase done must not retain an active check",
     );
-    requireNoUnreleasedWorktrees(lifecycle);
   } else {
     requireInvariant(
       lifecycle.disposition === null,
@@ -464,7 +462,6 @@ export function waitLifecycle(
     state.execution !== null,
     "wait requires an execution lease",
   );
-  requireNoUnreleasedWorktrees(state);
   assertText(input.operationId, "wait operationId");
   assertTimestamp(input.now, "wait timestamp");
   assertEnum(input.kind, WAITING_KINDS, "waiting kind");
@@ -518,7 +515,6 @@ export function deferLifecycle(
     state.execution !== null,
     "defer requires an execution lease",
   );
-  requireNoUnreleasedWorktrees(state);
   assertText(input.operationId, "defer operationId");
   assertTimestamp(input.now, "defer timestamp");
   assertText(input.reason, "defer reason");
@@ -554,7 +550,6 @@ export function closeLifecycle(
     state.execution === null,
     "close requires no execution lease",
   );
-  requireNoUnreleasedWorktrees(state);
   assertText(input.operationId, "close operationId");
   assertTimestamp(input.now, "close timestamp");
   validateDisposition(input.disposition, "disposition");
@@ -590,7 +585,6 @@ export function reopenLifecycle(
     state.phase === "done" || state.phase === "deferred",
     `reopen requires phase done or deferred; got ${state.phase}`,
   );
-  requireNoUnreleasedWorktrees(state);
   assertText(input.operationId, "reopen operationId");
   assertText(input.reason, "reopen reason");
   assertTimestamp(input.now, "reopen timestamp");
@@ -639,16 +633,6 @@ function hasOperation(
 ): boolean {
   return state.transitionHistory.some(
     (transition) => transition.operationId === operationId,
-  );
-}
-
-function requireNoUnreleasedWorktrees(state: LifecycleMetadataV1): void {
-  const unreleased = state.resources.find(
-    (resource) => resource.cleanupState !== "released",
-  );
-  requireInvariant(
-    unreleased === undefined,
-    `lifecycle transition requires release of unreleased worktree ${unreleased?.id}`,
   );
 }
 
@@ -940,7 +924,6 @@ export function validateCommonLifecycleReferences(
   >,
 ): void {
   validateUniqueArtifacts(lifecycle.artifacts);
-  validateUniqueResources(lifecycle.resources);
   validateCheckTargets(lifecycle);
 }
 
@@ -959,31 +942,6 @@ function validateUniqueArtifacts(artifacts: Artifact[]): void {
       `duplicate artifact ${artifact.kind} ${artifact.uri}`,
     );
     identities.add(identity);
-  }
-}
-
-function validateUniqueResources(resources: WorktreeResource[]): void {
-  const ids = new Set<string>();
-  const claims = new Set<string>();
-  const activePairs = new Set<string>();
-  for (const resource of resources) {
-    requireInvariant(
-      !ids.has(resource.id),
-      `duplicate resource id ${resource.id}`,
-    );
-    ids.add(resource.id);
-    requireInvariant(
-      !claims.has(resource.claimId),
-      `duplicate worktree claim ${resource.claimId}`,
-    );
-    claims.add(resource.claimId);
-    if (resource.cleanupState === "released") continue;
-    const pair = `${resource.repository}\0${fullBranchRef(resource.branch)}`;
-    requireInvariant(
-      !activePairs.has(pair),
-      `duplicate unreleased worktree resource ${resource.repository} ${fullBranchRef(resource.branch)}`,
-    );
-    activePairs.add(pair);
   }
 }
 
@@ -1055,10 +1013,6 @@ function canonicalArtifactUri(kind: ArtifactKind, value: string): string {
     return parsed.toString().replace(/\/$/, "");
   }
   return uri.replace(/\/$/, "");
-}
-
-function fullBranchRef(branch: string): string {
-  return branch.startsWith("refs/heads/") ? branch : `refs/heads/${branch}`;
 }
 
 function uniqueTexts(value: unknown, field: string): string[] {
@@ -1158,209 +1112,4 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-export function beginWorktreeAcquire<T extends LifecycleMetadata>(
-  state: T,
-  input: import("./types.js").BeginWorktreeAcquireInput,
-): T {
-  assertText(input.operationId, "worktree acquire operationId");
-  assertText(input.claimId, "worktree acquire claimId");
-  assertText(input.pathId, "worktree acquire pathId");
-  assertText(input.repository, "worktree acquire repository");
-  assertText(input.branch, "worktree acquire branch");
-  assertTimestamp(input.now, "worktree acquire timestamp");
-  const existing = state.resources.find(
-    (resource) => resource.operationId === input.operationId,
-  );
-  if (existing !== undefined) {
-    requireInvariant(
-      existing.claimId === input.claimId && existing.pathId === input.pathId,
-      `worktree operation ${input.operationId} has contradictory identities`,
-    );
-    return state;
-  }
-  requireInvariant(
-    state.phase === "active",
-    "worktree acquire requires phase active",
-  );
-  const fullBranch = fullBranchRef(input.branch);
-  requireInvariant(
-    !state.resources.some(
-      (resource) =>
-        resource.cleanupState !== "released" &&
-        resource.repository === input.repository &&
-        fullBranchRef(resource.branch) === fullBranch,
-    ),
-    `duplicate unreleased worktree resource ${input.repository} ${fullBranch}`,
-  );
-  const resource: WorktreeResource = {
-    id: `worktree:${input.claimId}`,
-    kind: "worktree",
-    repository: input.repository,
-    claimId: input.claimId,
-    pathId: input.pathId,
-    operationId: input.operationId,
-    path: null,
-    branch: input.branch,
-    branchArtifactId: null,
-    acquiredAt: null,
-    releasedAt: null,
-    cleanupState: "acquiring",
-  };
-  return recordResourceOperation(
-    { ...state, resources: [...state.resources, resource] },
-    `${input.operationId}:acquiring`,
-    "worktree_acquire_pending",
-    input.now,
-  );
-}
-
-export function completeWorktreeAcquire<T extends LifecycleMetadata>(
-  state: T,
-  input: import("./types.js").CompleteWorktreeAcquireInput,
-): T {
-  assertText(input.operationId, "worktree acquire operationId");
-  assertText(input.claimId, "worktree acquire claimId");
-  assertText(input.path, "worktree acquire path");
-  assertText(input.head, "worktree acquire head");
-  assertTimestamp(input.now, "worktree acquire timestamp");
-  const index = state.resources.findIndex(
-    (resource) => resource.claimId === input.claimId,
-  );
-  requireInvariant(index >= 0, `unknown worktree claim ${input.claimId}`);
-  const current = state.resources[index];
-  requireInvariant(
-    current.operationId === input.operationId,
-    `worktree claim ${input.claimId} belongs to operation ${current.operationId}`,
-  );
-  if (current.cleanupState === "active") return state;
-  requireInvariant(
-    current.cleanupState === "acquiring",
-    `worktree claim ${input.claimId} is not acquiring`,
-  );
-  const artifact = canonicalizeArtifact(
-    {
-      id: `branch:${input.claimId}`,
-      kind: "branch",
-      uri: `git://${current.repository}/${fullBranchRef(current.branch)}`,
-      title: `${current.repository} ${current.branch}`,
-      role: "supporting",
-    },
-    input.now,
-  );
-  const withArtifact = attachArtifact(state, artifact);
-  // Deduplication preserves an existing artifact's identity and history.
-  const retainedArtifact = withArtifact.artifacts.find(
-    (candidate) =>
-      candidate.kind === artifact.kind && candidate.uri === artifact.uri,
-  )!;
-  const resources = [...withArtifact.resources];
-  resources[index] = {
-    ...current,
-    path: input.path,
-    branchArtifactId: retainedArtifact.id,
-    acquiredAt: input.now,
-    cleanupState: "active",
-    lastObservation: input.observation,
-  };
-  return recordResourceOperation(
-    { ...withArtifact, resources },
-    `${input.operationId}:active`,
-    "worktree_acquired",
-    input.now,
-  );
-}
-
-export function beginWorktreeRelease<T extends LifecycleMetadata>(
-  state: T,
-  input: import("./types.js").WorktreeReleaseInput,
-): T {
-  assertText(input.operationId, "worktree release operationId");
-  assertText(input.claimId, "worktree release claimId");
-  assertTimestamp(input.now, "worktree release timestamp");
-  const index = state.resources.findIndex(
-    (resource) => resource.claimId === input.claimId,
-  );
-  requireInvariant(index >= 0, `unknown worktree claim ${input.claimId}`);
-  const current = state.resources[index];
-  if (current.cleanupState === "released") return state;
-  if (
-    current.cleanupState === "release_pending" &&
-    current.operationId === input.operationId
-  ) {
-    return state;
-  }
-  requireInvariant(
-    current.cleanupState === "active" ||
-      current.cleanupState === "needs_attention",
-    `worktree claim ${input.claimId} cannot enter release_pending from ${current.cleanupState}`,
-  );
-  const resources = [...state.resources];
-  resources[index] = {
-    ...current,
-    operationId: input.operationId,
-    cleanupState: "release_pending",
-  };
-  return recordResourceOperation(
-    { ...state, resources },
-    `${input.operationId}:release-pending`,
-    "worktree_release_pending",
-    input.now,
-  );
-}
-
-export function completeWorktreeRelease<T extends LifecycleMetadata>(
-  state: T,
-  input: import("./types.js").WorktreeReleaseInput,
-): T {
-  assertText(input.operationId, "worktree release operationId");
-  assertText(input.claimId, "worktree release claimId");
-  assertTimestamp(input.now, "worktree release timestamp");
-  const index = state.resources.findIndex(
-    (resource) => resource.claimId === input.claimId,
-  );
-  requireInvariant(index >= 0, `unknown worktree claim ${input.claimId}`);
-  const current = state.resources[index];
-  if (current.cleanupState === "released") return state;
-  requireInvariant(
-    current.cleanupState === "release_pending" &&
-      current.operationId === input.operationId,
-    `worktree claim ${input.claimId} does not have this release pending`,
-  );
-  const resources = [...state.resources];
-  resources[index] = {
-    ...current,
-    cleanupState: "released",
-    releasedAt: input.now,
-  };
-  return recordResourceOperation(
-    { ...state, resources },
-    `${input.operationId}:released`,
-    "worktree_released",
-    input.now,
-  );
-}
-
-function recordResourceOperation<T extends LifecycleMetadata>(
-  state: T,
-  operationId: string,
-  type: string,
-  at: string,
-): T {
-  if (hasOperation(state, operationId)) return state;
-  return {
-    ...state,
-    lastProgressAt: at,
-    transitionHistory: [
-      ...state.transitionHistory,
-      {
-        operationId,
-        type,
-        at,
-        from: state.phase,
-        to: state.phase,
-      },
-    ],
-  };
 }

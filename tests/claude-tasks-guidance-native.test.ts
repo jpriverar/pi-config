@@ -12,7 +12,7 @@ import { catalogFixture } from "../lib/work-catalog/test-fixtures.js";
 
 const exec = promisify(execFile);
 const prefix = "mcp__plugin_task-lifecycle_tasks__";
-const readTools = ["task_list", "task_get", "task_context", "worktree_list"];
+const readTools = ["task_list", "task_get", "task_context"];
 const cases = {
   "new-work":
     "Add a projects API with create/list/delete, validation, persistence, and regression tests across server.ts and storage.ts. We need a demo soon, so start with the code.",
@@ -58,7 +58,6 @@ for (const [scenario, prompt] of Object.entries(cases)) {
         { cwd: root, env, timeout: 20000 },
       );
       const lifecycleConfigPath = join(root, "lifecycle.json");
-      const poolConfigPath = join(root, "pool.json");
       await writeFile(
         lifecycleConfigPath,
         JSON.stringify({
@@ -73,7 +72,6 @@ for (const [scenario, prompt] of Object.entries(cases)) {
           warningErrorCount: 3,
         }),
       );
-      await writeFile(poolConfigPath, "{}");
       await writeFile(
         join(store, "pi-work-management.json"),
         JSON.stringify({
@@ -90,7 +88,6 @@ for (const [scenario, prompt] of Object.entries(cases)) {
           version: 1,
           store,
           lifecycleConfigPath,
-          poolConfigPath,
           stateDirectory: join(root, "state"),
         }),
       );

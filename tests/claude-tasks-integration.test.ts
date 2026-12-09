@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtemp, mkdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -54,56 +54,6 @@ test(
         warningErrorCount: 3,
       }),
     );
-    const repositoryRoot = join(root, "repositories");
-    const repository = join(repositoryRoot, "repo");
-    await mkdir(repository, { recursive: true });
-    await exec("git", ["init", "-b", "main"], {
-      cwd: repository,
-      env,
-      timeout: 10_000,
-    });
-    await exec(
-      "git",
-      [
-        "-c",
-        "user.name=Fixture",
-        "-c",
-        "user.email=fixture@example.invalid",
-        "commit",
-        "--allow-empty",
-        "-m",
-        "fixture",
-      ],
-      { cwd: repository, env, timeout: 20_000 },
-    );
-    const origin = join(root, "origin.git");
-    await exec("git", ["init", "--bare", "-b", "main", origin], {
-      cwd: root,
-      env,
-      timeout: 10_000,
-    });
-    await exec("git", ["remote", "add", "origin", origin], {
-      cwd: repository,
-      env,
-      timeout: 10_000,
-    });
-    await exec("git", ["push", "-u", "origin", "main"], {
-      cwd: repository,
-      env,
-      timeout: 20_000,
-    });
-    const poolConfigPath = join(root, "pool.json");
-    await writeFile(
-      poolConfigPath,
-      JSON.stringify({
-        version: 2,
-        root: join(root, "pool"),
-        repositoryRoot,
-        defaultCapacity: 3,
-        exclude: [],
-        repositories: [],
-      }),
-    );
     const config = join(root, "config.json");
     await writeFile(
       config,
@@ -111,7 +61,6 @@ test(
         version: 1,
         store,
         lifecycleConfigPath,
-        poolConfigPath,
         stateDirectory: join(root, "state"),
       }),
     );
@@ -216,38 +165,11 @@ test(
       "claude:integration-conversation",
     );
     assert.equal(observed.metadata.next_step, "Native stdio behavior verified");
-    const acquired = await call("worktree_acquire", {
-      repository: "repo",
-      branch: "jpriverar/isolated",
-      startPoint: "main",
-      operationId: "acquire-integration",
-    });
-    const resource = acquired.lifecycle.resources[0];
-    assert.ok(resource.claimId);
-    const replayed = await call("worktree_acquire", {
-      repository: "repo",
-      branch: "jpriverar/isolated",
-      startPoint: "main",
-      operationId: "acquire-integration",
-    });
-    assert.equal(replayed.lifecycle.resources[0].claimId, resource.claimId);
-    const pool = await call("worktree_list", { repository: "repo" });
-    assert.ok(
-      pool.repositories[0].worktrees.some(
-        (slot: { claimId: string }) => slot.claimId === resource.claimId,
-      ),
+    const tools = (await client.listTools()).tools.map((tool) => tool.name);
+    assert.deepEqual(
+      tools.filter((name) => name.startsWith("worktree_")),
+      [],
     );
-    await call("worktree_release", {
-      repository: "repo",
-      claimId: resource.claimId,
-      operationId: "release-integration",
-    });
-    await call("worktree_release", {
-      repository: "repo",
-      claimId: resource.claimId,
-      operationId: "release-integration",
-    });
-    await assert.rejects(stat(resource.path), { code: "ENOENT" });
     const context = await call("task_context", {});
     assert.match(context, /Native stdio behavior verified/);
   },

@@ -8,24 +8,21 @@ this service. There is no in-session fallback when the daemon is unavailable.
 Ordinary task mutations and execution-lease renewal remain available in Pi.
 
 Once enabled, the daemon may reconcile dependency waits, observe due PR/time
-checks, and record native facts about interrupted worktree operations without an
-open Pi session. It never expires ownership or initiates worktree deletion.
-V1 wait/defer/close require explicit resource release first. V2 blocking may
-retain worktrees and ownership; close/defer/task release still require safe
-resource cleanup.
+checks, and without an open Pi session. It never expires ownership. Legacy
+worktree `resources` entries on old records are ignored.
 The daemon cannot claim work, launch agents, merge PRs, or infer manual outcomes. Missing or ambiguous evidence
 is not success. This is a single-host design, not a distributed worker lease.
 
 ## Cutover checklist
 
 1. Obtain approval for the exact code/runtime, configuration and Beads store.
-   Validate configured absolute executable paths, reviewed lifecycle/pool policy,
+   Validate configured absolute executable paths, reviewed lifecycle policy,
    and explicit GitHub owner/account mappings. Keep the source config outside
    the package checkout with mode `0600`; see the [configuration example](../README.md#optional-task-reconciliation-daemon).
 2. Stop any old standalone daemon using its own verified administration path.
 3. **Retire every old Pi process using this store** or reload each onto the new
    package. For this ownership-policy cutover, use `/reload` rather than quitting
-   an old session: its old shutdown hook may still release worktrees. An old loaded
+   an old session: its old shutdown hook may still act on ownership. An old loaded
    extension can also perform in-session reconciliation; updating files alone
    does not retire loaded JavaScript. Inventory all sessions
    and verify their loaded version before continuing. The daemon singleton cannot
@@ -93,9 +90,8 @@ convert tasks, reload clients, or change the live sidebar. See the
    through its verified administration path and pause client task/activity writes.
    Include Work Management metadata writers and direct Beads editors. Take a
    consistent supported Beads-store backup and verify its restore procedure;
-   retain policy/configuration and native pool evidence separately. A report is
-   not a complete store backup. Inspect native claims against retained resources;
-   the planner checks record consistency, not the live filesystem/pool.
+   retain policy/configuration separately. A report is
+   not a complete store backup. The planner checks record consistency, not the live filesystem.
 
 3. **Generate a private, report-only candidate.** The report requires an explicit
    store and a new output path. It issues only native list/show reads, disables
@@ -124,7 +120,7 @@ convert tasks, reload clients, or change the live sidebar. See the
    Review source lifecycle evidence/raw metadata, native edges, proposed owners,
    phases, conditions, pauses, captured destinations and blocking diagnostics.
    The report preserves deprecated v1 lease/snapshot evidence outside the v2
-   schema. Duplicate owners/resources, unresolved resource operations, unsupported
+   schema. Duplicate owners, unsupported
    criteria, native conflicts and incomplete reads block conversion. Exit 0 means
    a report without blocking diagnostics; exit 2 means a saved blocked report;
    exit 1 means the report failed. The complete lifecycle review artifact has a
@@ -168,12 +164,11 @@ convert tasks, reload clients, or change the live sidebar. See the
    every affected client onto the approved code and policy before resuming work.
    Verify fresh daemon health, exact built runtime version, protocol 2, supported
    schemas `[1, 2]`, and writer 2. Check each client's actual tool surface exposes
-   block/resume/release instead of wait and the pool allocation boundary is
-   compatible. A successful health check alone cannot inventory all loaded clients.
+   block/resume/release instead of wait. A successful health check alone cannot inventory all loaded clients.
 
 6. **Validate real behavior within approved work.** Verify title/project/area and
    stable owner retention through a meaningful block, Ready and resume; completion
-   requirements after corrective feedback; exact safe resource release; and
+   requirements after corrective feedback; and
    release-before-switch uniqueness including Done/Deferred. Reopening/claiming
    must not fabricate ownership for a fork. Check the actual installed candidate,
    not just unit results. Do not create throwaway live tasks or manufacture check
@@ -353,12 +348,6 @@ to fifteen minutes, with one local lane and two external observations.
   the task in `/tasks`. Text is normalized for terminal safety and truncated
   with an ellipsis, not populated from raw command output.
 
-- **Pending release:** a present, valid explicit release remains pending until
-  the owner retries it. Reconciliation does not retry deletion. Historical automatic
-  cleanup reservations are cancelled only with valid native evidence; already
-  removed claims are finalized. Preserve ambiguous or contradictory evidence;
-  do not delete lock or worktree directories to make a warning disappear.
-
 Health notices distinguish unavailable health (with its recorded reason), stale
 heartbeats (with the last heartbeat timestamp), and a running daemon with queue
 diagnostics. Queue summaries show up to three diagnostic codes with affected
@@ -455,14 +444,13 @@ npm run verify:smoke
 npm run probe:reconciler -- --db /absolute/store --bd /absolute/path/to/bd
 ```
 
-The integration uses a temporary CLI-backed fixture store, real temporary Git/pool
-state, fake GitHub and the built foreground daemon. It covers queue pressure past
-100 tasks, two clients, failed observations, retained pipes, dirty-resource
-refusal, concurrent lease renewal, commit-before-reply loss, crash/restart, exact
+The integration uses a temporary CLI-backed fixture store, fake GitHub and the built foreground daemon. It covers queue pressure past
+100 tasks, two clients, failed observations, retained pipes, legacy-resource
+tolerance, concurrent lease renewal, commit-before-reply loss, crash/restart, exact
 manual retry/replacement protection and graceful shutdown. A v2 built-process case
 also verifies capability reporting, writer mismatch refusal, and owner/requirement
 retention after a manual continuation. The separate real-Beads v2 integration
-covers ownership handoff, retained resources, stale pauses, concurrent claims,
+covers ownership handoff, stale pauses, concurrent claims,
 explicit initialization of untracked work, and hidden native ownership discovery.
 The daemon fixture is not a real
 embedded-Dolt or live launchd test. Packaging tests use an injected launcher;

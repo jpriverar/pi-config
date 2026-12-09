@@ -21,7 +21,7 @@ Lifecycle schema, policy-file version, catalog version and RPC version are separ
 | `phase`     | `actionable` (Ready), `active` (In progress), `waiting` (Blocked), `deferred`, or `done`.      |
 | `condition` | One typed check or one native dependency group, with explicit completion/continuation purpose. |
 | `pause`     | One explicit block episode, bound to the condition and observation baseline.                   |
-| `resources` | Known worktrees and acquisition/release state; independent of phase.                           |
+| `resources` | Legacy worktree entries from the removed pool; read and ignored, never a gate.                 |
 | Runtime     | Actual running, idle or input state; not task ownership or delivery evidence.                  |
 
 In progress requires an owner. Other phases may be owned or unowned. An owned
@@ -139,18 +139,9 @@ and CI predicates are not implemented. Use structured manual checks for them;
 unsupported automated predicates fail closed. Manual outcomes remain explicitly
 fingerprint-bound. The daemon updates facts without starting an agent.
 
-The task-agnostic pool exposes a generic, versioned allocation boundary. The
-lifecycle adapter reserves exact claim/path/operation IDs durably **before** native
-allocation and verifies the receipt afterward. Incompatible or duplicate providers
-refuse allocation. A crash or lost reply retains recoverable evidence rather than
-permitting task release. In-memory hook state is not ownership authority.
-
-Known-operation finalization and explicit safe resource release work while the
-same owner is Ready/Blocked. New allocation still requires In progress. Dirty,
-pending, missing, ambiguous or unreconciled resources prevent task release;
-there is no implicit discard, cleanup daemon or process termination. Release each
-resource deliberately with its exact repository/claim identity. Ownership remains
-until the separate task release succeeds.
+Use `git dd worktree-pool` via Bash for worktrees. Legacy `resources` entries on
+old records are still decoded and ignored: they never block close, defer, block,
+release or auto-close, and ownership remains until the separate task release succeeds.
 
 ## Identity, displays and Work Management
 
@@ -184,7 +175,7 @@ npm run test:file -- tests/task-lifecycle-v2-integration.test.ts tests/task-reco
 npm run build:reconciler
 ```
 
-The native integration uses temporary Beads/Git/pool state. Daemon tests use a
+The native integration uses temporary Beads state. Daemon tests use a
 built disposable foreground process and fixture-backed external observations.
 They do not prove live launchd/client cutover, actual GitHub criteria, or a live
 Herdr layout. Those remain part of separately approved activation and validation.

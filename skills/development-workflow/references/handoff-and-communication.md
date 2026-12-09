@@ -108,7 +108,7 @@ and established recovery path. There is no inactivity takeover.
 ### V1: legacy wait and claim
 
 When only `task_wait` exists, save durable work, finish child use, resolve local
-changes, and explicitly release managed worktrees before waiting, deferring or
+changes, and clean up before waiting, deferring or
 closing. `task_wait` relinquishes v1 ownership. Claim waiting work for a useful
 approved fix, retaining its condition. Do not invent `task_block`, `task_resume`,
 or `task_release` calls on this surface, or enable v2 to avoid a refusal.

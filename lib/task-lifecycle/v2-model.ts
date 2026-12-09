@@ -132,14 +132,13 @@ export function validateLifecycleV2(
 ): void {
   const decoded = decodeLifecycleV2(state);
   requireInvariant(decoded.ok, decoded.ok ? "" : decoded.warning);
-  const owner = ownerOf(state);
+  // Throws when active work has no owner.
+  ownerOf(state);
   requireInvariant(
     issue.status === nativeStatusV2(state),
     "work phase conflicts with native status",
   );
   validateCommonLifecycleReferences(state);
-  if (owner === null || state.phase === "done" || state.phase === "deferred")
-    requireReleasedResources(state);
   const blockers = unresolvedDependencies(issue.dependencies);
   if (state.phase === "done") {
     requireInvariant(state.disposition !== null, "done requires a disposition");
@@ -300,7 +299,6 @@ export function claimLifecycleV2(
     state.phase === "actionable" || state.phase === "waiting",
     "claim requires runnable or blocked work; reopen terminal work first",
   );
-  requireReleasedResources(state);
   return transition(
     {
       ...state,
@@ -388,7 +386,6 @@ export function releaseLifecycleV2(
   if (applied(state, input, "release")) return state;
   requireOwner(state, input);
   assertText(input.reason, "release reason");
-  requireReleasedResources(state);
   let next = { ...state, owner: null };
   let phase = state.phase;
   if (phase === "active" || phase === "actionable") {
@@ -420,7 +417,6 @@ export function closeLifecycleV2(
   validateInput(input);
   if (applied(state, input, "close")) return state;
   requireInvariant(state.phase !== "done", "task is already done");
-  requireReleasedResources(state);
   if (input.disposition.kind === "completed") {
     requireInvariant(
       unresolvedDependencies(dependencies).length === 0,
@@ -466,7 +462,6 @@ export function deferLifecycleV2(
     "defer requires nonterminal work",
   );
   assertText(input.reason, "defer reason");
-  requireReleasedResources(state);
   return transition(
     { ...state, pause: null },
     input,
@@ -489,7 +484,6 @@ export function reopenLifecycleV2(
     "reopen requires done or deferred phase",
   );
   assertText(input.reason, "reopen reason");
-  requireReleasedResources(state);
   let next = { ...state, disposition: null };
   let phase: LifecyclePhase = "actionable";
   if (unresolvedDependencies(dependencies).length > 0) {
@@ -517,16 +511,6 @@ export function reopenLifecycleV2(
     phase = "waiting";
   }
   return transition(next, input, "reopen", phase, input.reason);
-}
-
-function requireReleasedResources(state: LifecycleMetadataV2): void {
-  const resource = state.resources.find(
-    (item) => item.cleanupState !== "released",
-  );
-  requireInvariant(
-    resource === undefined,
-    "unreleased worktree resource " + resource?.claimId,
-  );
 }
 
 function unresolvedDependencies(
