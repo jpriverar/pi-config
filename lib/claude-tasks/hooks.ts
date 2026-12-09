@@ -196,11 +196,14 @@ export async function handleHook(
       event.hook_event_name === "SessionStart",
     );
     context =
-      (await options.refreshContext?.({
-        sessionId: "claude:" + event.session_id,
-        agentId: null,
-        toolUseId: "context",
-      })) ?? "Task context is unavailable.";
+      (await options.refreshContext?.(
+        {
+          sessionId: "claude:" + event.session_id,
+          agentId: null,
+          toolUseId: "context",
+        },
+        { overview: event.hook_event_name === "SessionStart" },
+      )) ?? "Task context is unavailable.";
   } catch (error) {
     context =
       "Task context is unavailable; no ownership was inferred. " +
@@ -209,7 +212,10 @@ export async function handleHook(
   return {
     hookSpecificOutput: {
       hookEventName: event.hook_event_name,
-      additionalContext: withTaskWorkflowGuidance(context),
+      additionalContext: withTaskWorkflowGuidance(
+        context,
+        event.hook_event_name === "SessionStart",
+      ),
     },
   };
 }

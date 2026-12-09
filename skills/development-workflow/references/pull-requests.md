@@ -66,6 +66,13 @@ verification is inapplicable, not invent a test-drive.
   evidence before deleting transient run directories. Author-local paths or
   expiring telemetry links alone are not sufficient for remote review. Preserve
   access controls; never publish credentials or unnecessary sensitive payloads.
+- Publish reports, analyses and other evidence too large for a PR or task
+  journal to chonk with the `chonk-upload` skill; recording evidence for owned
+  task work is the request to upload, so don't ask again. Render Markdown to
+  self-contained HTML first. Chonk is readable across Datadog: exclude customer
+  data, org-identifying escalation details, PII and secrets, and ask when unsure.
+  Attach each URL with `task_attach_artifact` (`kind: report`, `role: evidence`
+  or `deliverable`). Uploads are immutable, so attach every revision's new URL.
 - Refresh affected evidence after code/configuration changes and recheck resource
   availability before offering reuse. Label historical results by revision; do
   not imply that they validate a newer candidate. After publishing or updating

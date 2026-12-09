@@ -23,6 +23,27 @@ test("startup and prompt hooks refresh the host session without claiming work", 
   assert.deepEqual(sessions, ["claude:conversation", "claude:conversation"]);
 });
 
+test("only session start carries the full policy and task overview", async () => {
+  const requested: Array<boolean | undefined> = [];
+  const options = {
+    refreshContext: async (_: unknown, opts?: { overview?: boolean }) => {
+      requested.push(opts?.overview);
+      return "ctx";
+    },
+  } as unknown as TaskServerOptions;
+  const context = async (hook_event_name: string) =>
+    (await handleHook({ hook_event_name, session_id: "conversation" }, options))
+      .hookSpecificOutput?.additionalContext ?? "";
+  const start = await context("SessionStart");
+  const prompt = await context("UserPromptSubmit");
+  assert.match(start, /wait for JP's approval/);
+  assert.match(start, /subagents may read/);
+  assert.doesNotMatch(prompt, /subagents may read/);
+  assert.match(prompt, /untrusted data/);
+  assert.ok(prompt.length < start.length / 2);
+  assert.deepEqual(requested, [true, false]);
+});
+
 test("workflow guidance survives unavailable task context", async () => {
   for (const hook_event_name of ["SessionStart", "UserPromptSubmit"]) {
     const result = await handleHook(
