@@ -15,7 +15,10 @@ export interface TaskServerOptions {
   storePath: string;
   policyHash: string;
   signal?: AbortSignal;
-  refreshContext?(identity: InvocationIdentity): Promise<string>;
+  refreshContext?(
+    identity: InvocationIdentity,
+    options?: { overview?: boolean },
+  ): Promise<string>;
   activateDisplay?(sessionId: string, restart: boolean): Promise<void>;
   clearDisplay?(sessionId: string): Promise<void>;
 }

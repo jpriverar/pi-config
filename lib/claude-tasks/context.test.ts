@@ -79,3 +79,17 @@ test("unavailable and ambiguous ownership never display as unassigned", () => {
     "unavailable",
   );
 });
+
+test("prompt context replaces the browse listing with a count", () => {
+  const f = data();
+  const result = buildTaskContext(
+    f.issues,
+    f.catalog,
+    "claude:owner",
+    [],
+    false,
+  );
+  assert.match(result.text, /Deliver the approved outcome/);
+  assert.doesNotMatch(result.text, /Browse-only task metadata/);
+  assert.match(result.text, /\d+ open task\(s\) in view; use task_list/);
+});

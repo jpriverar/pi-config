@@ -107,6 +107,7 @@ void main().catch((error: unknown) => {
           additionalContext: withTaskWorkflowGuidance(
             "Task context is unavailable; no ownership was inferred. " +
               message,
+            event.hook_event_name === "SessionStart",
           ),
         },
       }) + "\n",

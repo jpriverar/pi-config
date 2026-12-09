@@ -230,6 +230,7 @@ export async function createClaudeRuntime(
     : undefined;
   const refreshContext = async (
     identity: InvocationIdentity,
+    { overview = true }: { overview?: boolean } = {},
   ): Promise<string> => {
     const observedAt = sequence();
     let snapshot;
@@ -244,6 +245,7 @@ export async function createClaudeRuntime(
         currentCatalog,
         identity.sessionId,
         await readScope(identity.sessionId),
+        overview,
       );
     } catch {
       snapshot = buildTaskContext(undefined, null, identity.sessionId);
