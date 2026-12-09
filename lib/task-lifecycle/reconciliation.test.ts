@@ -170,7 +170,7 @@ test("selects absent check deadlines but not deferred, closed, or unmanaged task
   );
 });
 
-test("selects pending resource repair using its transition timestamp", () => {
+test("a pending legacy worktree resource is not scheduled for reconciliation", () => {
   const issue = task("resource", {
     phase: "active",
     execution: {
@@ -212,10 +212,6 @@ test("selects pending resource repair using its transition timestamp", () => {
     kind: "manual",
     predicate: { description: "Await approved evidence" },
   };
-  assert.deepEqual(selectDueCandidates([issue], new Map(), NOW), [
-    { taskId: "resource", eligibleAtMs: NOW, reasons: ["resource"] },
-  ]);
-  issue.lifecycle!.resources[0].cleanupState = "active";
   assert.deepEqual(selectDueCandidates([issue], new Map(), NOW), []);
 });
 

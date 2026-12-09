@@ -312,11 +312,10 @@ export class V2LifecycleOperations {
   async prepareReconciliation(
     request: ReconcileRequest,
     owner: LockOwner,
-    reconcileResources: (issue: LifecycleIssueV2) => Promise<LifecycleIssue>,
   ): Promise<ReconciliationPreparation> {
     this.requireMode();
     const operationId = reconciliationOperationId(request);
-    let current = requireV2(await this.deps.store.show(request.taskId));
+    const current = requireV2(await this.deps.store.show(request.taskId));
     const complete = (
       issue: LifecycleIssue,
       outcome: ReconcileResult["outcome"] = "unchanged",
@@ -325,17 +324,8 @@ export class V2LifecycleOperations {
       return complete(current, "already_applied");
     validateManualRequest(current, request);
     validateLifecycleV2(current.lifecycle, current);
-    const before = current;
-    current = requireV2(await reconcileResources(current));
-    const localOutcome = isDeepStrictEqual(before.lifecycle, current.lifecycle)
-      ? "unchanged"
-      : "applied";
-    if (reconciliationAlreadyApplied(current, operationId))
-      return complete(current, "already_applied");
-    validateManualRequest(current, request);
-    validateLifecycleV2(current.lifecycle, current);
     if (current.lifecycle.condition?.kind === "dependency") {
-      let outcome: ReconcileResult["outcome"] = localOutcome;
+      let outcome: ReconcileResult["outcome"] = "unchanged";
       const saved = await this.mutate(
         request.taskId,
         owner,
@@ -386,10 +376,9 @@ export class V2LifecycleOperations {
     }
     const check = current.lifecycle.activeCheck;
     if (current.lifecycle.condition?.kind !== "check" || check === null)
-      return complete(current, localOutcome);
+      return complete(current);
     if (request.manualOutcome === undefined && check.state === "satisfied") {
-      if (current.lifecycle.pause === null)
-        return complete(current, localOutcome);
+      if (current.lifecycle.pause === null) return complete(current);
       const prepared = prepareConditionObservationV2(
         current,
         operationId,
@@ -409,7 +398,7 @@ export class V2LifecycleOperations {
         (check.nextCheckAt !== null &&
           Date.parse(check.nextCheckAt) > this.deps.now()))
     )
-      return complete(current, localOutcome);
+      return complete(current);
     return {
       kind: "observe",
       prepared: prepareConditionObservationV2(

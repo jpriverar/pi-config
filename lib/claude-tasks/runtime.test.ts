@@ -32,13 +32,10 @@ async function setup(t: TestContext) {
     warningErrorCount: 3,
   };
   await writeFile(lifecycleConfigPath, JSON.stringify(policy));
-  const poolConfigPath = join(root, "pool.json");
-  await writeFile(poolConfigPath, "{}");
   const config = {
     version: 1,
     store,
     lifecycleConfigPath,
-    poolConfigPath,
     stateDirectory: join(root, "state"),
   };
   const path = join(root, "config.json");
@@ -57,6 +54,17 @@ test("runtime uses the explicit v2 policy and canonical store without modifying 
   assert.equal(runtime.storePath, await realpath(f.config.store));
   assert.match(runtime.policyHash, /^[a-f0-9]{64}$/);
   assert.equal(await readFile(f.path, "utf8"), before);
+});
+
+test("a legacy poolConfigPath in an existing config is accepted and ignored", async (t) => {
+  const f = await setup(t);
+  await writeFile(
+    f.path,
+    JSON.stringify({ ...f.config, poolConfigPath: join(f.root, "gone.json") }),
+  );
+  const runtime = await createClaudeRuntime(f.path);
+  assert.equal(runtime.operations.lifecycleVersion, 2);
+  assert.equal("worktrees" in runtime.operations, false);
 });
 
 test("a policy change creates a different binding instead of silently using v1 defaults", async (t) => {

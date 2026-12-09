@@ -44,12 +44,6 @@ test("classifies task-scoped tool requirements", () => {
       { taskId: "jp-a" },
       { kind: "same-task", taskId: "jp-a" },
     ],
-    [
-      "worktree_acquire",
-      { repository: "repo", branch: "topic" },
-      { kind: "active-task" },
-    ],
-    ["worktree_release", { claimId: "claim-1" }, { kind: "none" }],
     ["task_reopen", { taskId: "jp-a" }, { kind: "none" }],
     ["task_reconcile", { taskId: "jp-a" }, { kind: "none" }],
     ["bash", { command: "git status" }, { kind: "none" }],

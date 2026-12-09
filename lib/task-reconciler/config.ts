@@ -20,7 +20,6 @@ export const DEFAULT_DAEMON_LIMITS = Object.freeze({
 export interface DaemonConfig {
   version: 1;
   store: string;
-  poolConfigPath: string;
   lifecycleConfigPath: string;
   runtimeRoot: string;
   executables: {
@@ -97,6 +96,7 @@ export async function loadDaemonConfig(
     [
       "version",
       "store",
+      // Accepted and ignored so configs written before the pool was removed still load.
       "poolConfigPath",
       "lifecycleConfigPath",
       "runtimeRoot",
@@ -149,11 +149,6 @@ export async function loadDaemonConfig(
   return {
     version: 1,
     store: await existing(config.store, "store", true),
-    poolConfigPath: await existing(
-      config.poolConfigPath,
-      "poolConfigPath",
-      false,
-    ),
     lifecycleConfigPath: await existing(
       config.lifecycleConfigPath,
       "lifecycleConfigPath",

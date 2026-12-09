@@ -22,6 +22,14 @@ test("loads explicit paths and bounded defaults without creating runtime state",
   await assert.rejects(access(config.runtimeRoot));
 });
 
+test("a legacy poolConfigPath is accepted and ignored", async (t) => {
+  const f = await configFixture(t);
+  f.raw.poolConfigPath = join(f.root, "missing-pool.json");
+  await f.save();
+  const config = await loadDaemonConfig(f.configPath);
+  assert.equal(Object.hasOwn(config, "poolConfigPath"), false);
+});
+
 test("rejects relative, missing, and unknown configuration inputs", async (t) => {
   const f = await configFixture(t);
   f.raw.store = "relative-store";

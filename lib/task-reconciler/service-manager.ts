@@ -4,7 +4,6 @@ import { hostname } from "node:os";
 import type { BeadsExecResult } from "../beads.js";
 import { withFileOperationLock } from "../file-operation-lock.js";
 import { loadLifecycleConfig } from "../task-lifecycle/config.js";
-import { loadPoolConfig } from "../../extensions/worktree-pool/config.js";
 import {
   daemonEnvironment,
   loadDaemonConfig,
@@ -87,11 +86,13 @@ interface ServiceRecord {
 const OWNED = "pi-config:task-reconciler";
 const EXTRA_FILES = [
   "daemon.json",
-  "pool.json",
   "lifecycle.json",
   "agent.plist",
   "deployment.json",
 ];
+
+// Deployments installed before the worktree pool was removed still carry pool.json.
+const LEGACY_POOL_FILE = "pool.json";
 
 export async function manageService(
   action: ServiceAction,
@@ -288,14 +289,16 @@ export async function manageService(
     const destination = join(root, "runtimes", id);
     return {
       ...config,
-      poolConfigPath: join(destination, "pool.json"),
       lifecycleConfigPath: join(destination, "lifecycle.json"),
     };
   }
   async function deployment(id: string) {
     const path = deploymentPath(id);
     await directory(path);
-    const build = await verifyRuntimeBuild(path, fs, EXTRA_FILES);
+    const build = await verifyRuntimeBuild(path, fs, [
+      ...EXTRA_FILES,
+      LEGACY_POOL_FILE,
+    ]);
     const meta = (await readJson(
       join(path, "deployment.json"),
       fs,
@@ -310,6 +313,9 @@ export async function manageService(
       ...Object.keys(build.manifest.files),
       "manifest.json",
       ...EXTRA_FILES.filter((name) => name !== "deployment.json"),
+      ...(meta?.files && LEGACY_POOL_FILE in meta.files
+        ? [LEGACY_POOL_FILE]
+        : []),
     ].sort();
     if (
       !meta ||
@@ -351,7 +357,6 @@ export async function manageService(
         );
       installed = {
         ...config,
-        poolConfigPath: join(path, "pool.json"),
         lifecycleConfigPath: join(path, "lifecycle.json"),
       };
     }
@@ -502,16 +507,6 @@ export async function manageService(
   }
   async function stage(): Promise<{ id: string; runtimeVersion: string }> {
     await loadLifecycleConfig(config.lifecycleConfigPath);
-    try {
-      await loadPoolConfig(config.poolConfigPath, {
-        home,
-        realpath: fs.realpath,
-        runGit: (cwd, args) =>
-          deps.exec(config.executables.git, ["-C", cwd, ...args], env),
-      });
-    } catch {
-      throw new Error(`invalid pool configuration: ${config.poolConfigPath}`);
-    }
     const node = await deps.exec(config.executables.node, ["--version"], env);
     const version = /^v(\d+)\.(\d+)\./.exec(node.stdout.trim());
     if (
@@ -525,9 +520,8 @@ export async function manageService(
       );
     const produced = await deps.build();
     const build = await verifyRuntimeBuild(produced.directory, fs);
-    const pool = await readBoundedFile(config.poolConfigPath, fs);
     const policy = await readBoundedFile(config.lifecycleConfigPath, fs);
-    const id = `${build.manifest.runtimeVersion}-${digest(JSON.stringify(config) + pool.toString("utf8") + policy.toString("utf8")).slice(0, 12)}`;
+    const id = `${build.manifest.runtimeVersion}-${digest(JSON.stringify(config) + policy.toString("utf8")).slice(0, 12)}`;
     const destination = deploymentPath(id);
     await directory(join(installationRoot, "runtimes"), true);
     if (!(await exists(destination))) {
@@ -541,7 +535,6 @@ export async function manageService(
           join(temporary, "daemon.json"),
           JSON.stringify(installed),
         );
-        await fs.writeFile(join(temporary, "pool.json"), pool);
         await fs.writeFile(join(temporary, "lifecycle.json"), policy);
         const serviceEnv: NodeJS.ProcessEnv = {};
         for (const name of [

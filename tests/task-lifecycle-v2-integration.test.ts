@@ -1,14 +1,11 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, mkdir, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { setTimeout as delay } from "node:timers/promises";
-import { localPidState } from "../lib/task-reconciler/files.js";
 import test from "node:test";
-import { loadWorktreePoolRuntime } from "../extensions/worktree-pool/runtime.js";
 import { createLifecycleStore } from "../lib/task-lifecycle/beads-store.js";
 import { createCheckAdapterRegistry } from "../lib/task-lifecycle/checks.js";
 import { TaskLifecycleService } from "../lib/task-lifecycle/service.js";
@@ -33,7 +30,7 @@ function v2(issue: LifecycleIssue): LifecycleMetadataV2 {
 }
 
 test(
-  "real Beads and Git preserve v2 ownership, completion gates and cutover safety",
+  "real Beads preserve v2 ownership, completion gates and cutover safety",
   { timeout: 120_000 },
   async (t) => {
     const root = await realpath(
@@ -80,48 +77,6 @@ test(
       "--prefix",
       "zz",
     ]);
-    const repo = join(root, "repositories", "repo");
-    await mkdir(repo, { recursive: true });
-    await must("git", ["-C", repo, "init", "-b", "main"]);
-    await must("git", [
-      "-C",
-      repo,
-      "-c",
-      "user.name=Fixture",
-      "-c",
-      "user.email=fixture@example.invalid",
-      "commit",
-      "--allow-empty",
-      "-m",
-      "fixture",
-    ]);
-    const poolConfig = join(root, "pool.json");
-    await writeFile(
-      poolConfig,
-      JSON.stringify({
-        version: 2,
-        root: join(root, "pool"),
-        repositoryRoot: join(root, "repositories"),
-        defaultCapacity: 3,
-        exclude: [],
-        repositories: [],
-      }),
-    );
-    const runtime = await loadWorktreePoolRuntime(["repo"], "identity", {
-      configPath: poolConfig,
-      home: root,
-      realpath,
-      runGit: (cwd, args) =>
-        run("git", ["-C", cwd, "-c", "core.fsmonitor=false", ...args]),
-      uuid: randomUUID,
-      operationLock: {
-        hostname: hostname(),
-        now: Date.now,
-        sleep: delay,
-        isPidAlive: localPidState,
-        timeoutMs: 5000,
-      },
-    });
     let now = Date.now();
     const actor = (sessionId: string): LockOwner => ({
       sessionId,
@@ -186,7 +141,6 @@ test(
       new TaskLifecycleService({
         store,
         lifecycleWriteVersion: 2,
-        pool: runtime.pool,
         checkAdapters: adapters,
         now: () => now,
         uuid: randomUUID,
@@ -235,40 +189,23 @@ test(
       a,
       "require-merge",
     );
-    const acquired = await sut.acquireWorktree(
-      {
-        taskId: task.id,
-        repository: "repo",
-        branch: "jpriverar/native-v2",
-        startPoint: "main",
-      },
-      a,
-      "acquire",
-    );
-    const claimId = acquired.lifecycle!.resources[0].claimId;
     await sut.block(
       task.id,
       { reason: "Await merge or corrective feedback" },
       a,
       "pause-a",
     );
-    await assert.rejects(
-      sut.release(task.id, "Handoff", a, "unsafe-release"),
-      /resource|worktree/,
-    );
     const ready = v2(await sut.reconcileTask(task.id, daemon));
     assert.equal(ready.phase, "actionable");
     assert.equal(ready.owner?.sessionId, a.sessionId);
     assert.equal(ready.activeCheck?.state, "action_required");
     assert.equal(ready.condition?.purpose, "completion");
-    assert.equal(ready.resources[0].cleanupState, "active");
     await sut.resume(
       task.id,
       "Make approved review corrections",
       a,
       "resume-a",
     );
-    await sut.releaseWorktree(task.id, claimId, a, "cleanup");
     const finish = {
       kind: "completed" as const,
       reason: "Delivery finished",
@@ -472,6 +409,5 @@ test(
         /already owns/,
       );
     }
-    assert.equal((await runtime.pool.list("repo")).repositories[0].used, 0);
   },
 );

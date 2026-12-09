@@ -12,7 +12,6 @@ async function setup(t: TestContext) {
   const store = join(root, "store");
   await mkdir(store);
   const lifecycleConfigPath = join(root, "lifecycle.json");
-  const poolConfigPath = join(root, "pool.json");
   await writeFile(
     lifecycleConfigPath,
     JSON.stringify({
@@ -27,7 +26,6 @@ async function setup(t: TestContext) {
       warningErrorCount: 3,
     }),
   );
-  await writeFile(poolConfigPath, "{}");
   const config = join(root, "config.json");
   await writeFile(
     config,
@@ -35,7 +33,6 @@ async function setup(t: TestContext) {
       version: 1,
       store,
       lifecycleConfigPath,
-      poolConfigPath,
       stateDirectory: join(root, "state"),
     }),
   );

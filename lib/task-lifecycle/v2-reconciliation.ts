@@ -18,7 +18,7 @@ import type { LifecycleIssueV2, LifecycleMetadataV2 } from "./types.js";
 export interface ConditionObservationResultV2 {
   state: LifecycleMetadataV2;
   outcome: ReconcileResult["outcome"];
-  transition: "none" | "facts" | "ready" | "closed" | "cleanup_required";
+  transition: "none" | "facts" | "ready" | "closed";
 }
 
 export interface ObservationPolicy {
@@ -158,28 +158,21 @@ export function applyConditionObservationV2(
 
   if (matchingPause && canContinue) {
     if (observation.outcome === "satisfied" && check.onSatisfied === "close") {
-      if (
-        state.resources.every(
-          (resource) => resource.cleanupState === "released",
-        )
-      ) {
-        return {
-          state: closeLifecycleV2(next, {
-            operationId: prepared.operationId,
-            sessionId: prepared.actorSessionId,
-            now,
-            disposition: {
-              kind: "completed",
-              reason: `check ${check.id} satisfied: ${observation.observation}`,
-              at: now,
-              evidenceArtifactIds: check.targetArtifactIds,
-            },
-          }),
-          outcome: "applied",
-          transition: "closed",
-        };
-      }
-      transition = "cleanup_required";
+      return {
+        state: closeLifecycleV2(next, {
+          operationId: prepared.operationId,
+          sessionId: prepared.actorSessionId,
+          now,
+          disposition: {
+            kind: "completed",
+            reason: `check ${check.id} satisfied: ${observation.observation}`,
+            at: now,
+            evidenceArtifactIds: check.targetArtifactIds,
+          },
+        }),
+        outcome: "applied",
+        transition: "closed",
+      };
     } else transition = "ready";
     next = {
       ...next,
@@ -214,8 +207,7 @@ export function applyConditionObservationV2(
     next.phase !== "waiting" &&
     next.condition?.purpose === "continuation" &&
     (observation.outcome === "satisfied" ||
-      observation.outcome === "action_required") &&
-    transition !== "cleanup_required"
+      observation.outcome === "action_required")
   ) {
     next = {
       ...next,

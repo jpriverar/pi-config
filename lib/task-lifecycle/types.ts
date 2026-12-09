@@ -89,6 +89,7 @@ export type WorktreeCleanupState =
   | "released"
   | "needs_attention";
 
+// Legacy: persisted by the removed worktree pool; still decoded so old records read.
 export interface WorktreeResource {
   id: string;
   kind: "worktree";
@@ -104,25 +105,6 @@ export interface WorktreeResource {
   cleanupState: WorktreeCleanupState;
   lastObservation?: Record<string, unknown>;
 }
-
-export type PreparedWorktreeOperation =
-  | {
-      version: 1;
-      mode: "acquire";
-      taskId: string;
-      operationId: string;
-      claimId: string;
-      pathId: string;
-      repository: string;
-    }
-  | {
-      version: 1;
-      mode: "release";
-      taskId: string;
-      operationId: string;
-      claimId: string;
-      repository: string;
-    };
 
 export interface Disposition {
   kind: DispositionKind;
@@ -334,28 +316,4 @@ export interface ReopenInput {
   now: string;
   reason: string;
   hasUnresolvedBlockers: boolean;
-}
-
-export interface BeginWorktreeAcquireInput {
-  operationId: string;
-  claimId: string;
-  pathId: string;
-  repository: string;
-  branch: string;
-  now: string;
-}
-
-export interface CompleteWorktreeAcquireInput {
-  operationId: string;
-  claimId: string;
-  path: string;
-  head: string;
-  now: string;
-  observation: Record<string, unknown>;
-}
-
-export interface WorktreeReleaseInput {
-  operationId: string;
-  claimId: string;
-  now: string;
 }

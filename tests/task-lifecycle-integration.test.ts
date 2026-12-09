@@ -6,22 +6,12 @@ import type {
 import { target as workManagementTarget } from "../lib/work-management/test-fixtures.js";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import {
-  chmod,
-  mkdtemp,
-  mkdir,
-  readFile,
-  realpath,
-  rm,
-  writeFile,
-} from "node:fs/promises";
+import { chmod, mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import test from "node:test";
 
-import { loadWorktreePoolRuntime } from "../extensions/worktree-pool/runtime.js";
 import { createLifecycleStore } from "../lib/task-lifecycle/beads-store.js";
 import { createCheckAdapterRegistry } from "../lib/task-lifecycle/checks.js";
 import { TaskLifecycleService } from "../lib/task-lifecycle/service.js";
@@ -79,24 +69,6 @@ async function mustRun(command: string, args: string[], cwd: string) {
   return result.stdout.trim();
 }
 
-async function initializeRepository(path: string, remote: string) {
-  await mkdir(path, { recursive: true });
-  await mkdir(remote, { recursive: true });
-  await mustRun("git", ["init", "--bare", "-b", "main"], remote);
-  await mustRun("git", ["init", "-b", "main"], path);
-  await mustRun("git", ["config", "user.name", "Lifecycle Test"], path);
-  await mustRun(
-    "git",
-    ["config", "user.email", "lifecycle-test@example.invalid"],
-    path,
-  );
-  await writeFile(join(path, "README.md"), "fixture\n");
-  await mustRun("git", ["add", "README.md"], path);
-  await mustRun("git", ["commit", "-m", "fixture"], path);
-  await mustRun("git", ["remote", "add", "origin", remote], path);
-  await mustRun("git", ["push", "-u", "origin", "main"], path);
-}
-
 function pendingCheck(
   id: string,
   kind: LifecycleCheck["kind"],
@@ -131,14 +103,10 @@ function transitionCount(issue: LifecycleIssue, type: string): number {
   );
 }
 
-test("real Beads, Git, and pool adapters preserve lifecycle contracts", async () => {
+test("real Beads adapters preserve lifecycle contracts", async () => {
   const prefix = join(tmpdir(), "pi-task-lifecycle-integration-");
   const root = await mkdtemp(prefix);
   const storePath = join(root, ".beads");
-  const repositoriesRoot = join(root, "repositories");
-  const poolRoot = join(root, "pool");
-  const repositoryA = join(repositoriesRoot, "repo-a");
-  const repositoryB = join(repositoriesRoot, "repo-b");
   let now = Date.parse("2026-09-17T10:00:00.000Z");
   let uuidSequence = 0;
   const nextUuid = () =>
@@ -152,52 +120,12 @@ test("real Beads, Git, and pool adapters preserve lifecycle contracts", async ()
   const pullStates = new Map<string, boolean>();
 
   try {
-    await mkdir(repositoriesRoot, { recursive: true });
-    await initializeRepository(
-      repositoryA,
-      join(root, "remotes", "repo-a.git"),
-    );
-    await initializeRepository(
-      repositoryB,
-      join(root, "remotes", "repo-b.git"),
-    );
     await mustRun(
       "bd",
       ["init", "--init-if-missing", "--non-interactive", "--prefix", "zz"],
       root,
     );
 
-    const poolConfigPath = join(root, "worktree-pool.json");
-    await writeFile(
-      poolConfigPath,
-      JSON.stringify({
-        version: 2,
-        root: poolRoot,
-        repositoryRoot: repositoriesRoot,
-        defaultCapacity: 4,
-        exclude: [],
-        repositories: [{ name: "repo-a" }, { name: "repo-b" }],
-      }),
-    );
-    const runtime = await loadWorktreePoolRuntime(
-      ["repo-a", "repo-b"],
-      "acquire",
-      {
-        configPath: poolConfigPath,
-        home: root,
-        runGit: (cwd, args) =>
-          run("git", ["-C", cwd, "-c", "core.fsmonitor=false", ...args], root),
-        realpath,
-        operationLock: {
-          now: () => now,
-          sleep: async () => {},
-          isPidAlive: () => "live",
-          hostname: owner.host,
-          timeoutMs: 1_000,
-        },
-        uuid: randomUUID,
-      },
-    );
     const store = createLifecycleStore(
       (command, args) => run(command, [...args], root),
       {
@@ -237,7 +165,6 @@ test("real Beads, Git, and pool adapters preserve lifecycle contracts", async ()
       activityWriteIntervalMs: 60_000,
       prPollIntervalMs: 60_000,
       maxBackoffMs: 10 * 60_000,
-      pool: runtime.pool,
       checkAdapters: adapters,
     });
     const createTask = async (title: string): Promise<string> => {
@@ -333,30 +260,11 @@ test("real Beads, Git, and pool adapters preserve lifecycle contracts", async ()
 
     const primary = await createTask("multi repository lifecycle");
     await service.claim(primary, owner, "claim-primary");
-    let primaryIssue = await service.acquireWorktree(
-      {
-        taskId: primary,
-        repository: "repo-a",
-        branch: "integration/branch-a",
-      },
-      owner,
-      "acquire-a",
-    );
-    primaryIssue = await service.acquireWorktree(
-      {
-        taskId: primary,
-        repository: "repo-b",
-        branch: "integration/branch-b",
-      },
-      owner,
-      "acquire-b",
-    );
-    assert.equal(primaryIssue.lifecycle?.resources.length, 2);
+    const primaryIssue = await store.show(primary);
     assert.deepEqual(
       await service.claim(primary, owner, "reclaim-primary"),
       primaryIssue,
     );
-    assert.deepEqual(await store.show(primary), primaryIssue);
 
     const pullA = "https://github.com/example/repo-a/pull/1";
     const pullB = "https://github.com/example/repo-b/pull/2";
@@ -386,14 +294,6 @@ test("real Beads, Git, and pool adapters preserve lifecycle contracts", async ()
       owner,
       "attach-pr-b",
     );
-    for (const resource of primaryIssue.lifecycle?.resources ?? []) {
-      await service.releaseWorktree(
-        primary,
-        resource.claimId,
-        owner,
-        `release-${resource.claimId}`,
-      );
-    }
     const waitStarted = new Date(now).toISOString();
     await service.waitForCheck(
       primary,
@@ -480,104 +380,6 @@ test("real Beads, Git, and pool adapters preserve lifecycle contracts", async ()
     const observed = await service.reconcileTask(idle, owner);
     assert.deepEqual(observed.lifecycle, owned.lifecycle);
     await service.defer(idle, "finish idle verification", owner, "defer-idle");
-
-    const dirty = await createTask("dirty retained worktree");
-    await service.claim(dirty, owner, "claim-dirty");
-    const dirtyIssue = await service.acquireWorktree(
-      {
-        taskId: dirty,
-        repository: "repo-a",
-        branch: "integration/dirty",
-      },
-      owner,
-      "acquire-dirty",
-    );
-    const dirtyResource = dirtyIssue.lifecycle?.resources[0];
-    assert.ok(dirtyResource?.path);
-    await writeFile(join(dirtyResource.path, "dirty.txt"), "preserve\n");
-    await assert.rejects(
-      service.waitForCheck(
-        dirty,
-        pendingCheck("dirty-check", "manual", new Date(now).toISOString(), {
-          predicate: { reviewAt: new Date(now).toISOString() },
-        }),
-        owner,
-        "wait-dirty",
-      ),
-      /dirty|release/i,
-    );
-    const retained = await store.show(dirty);
-    assert.equal(retained.lifecycle?.phase, "active");
-    assert.equal(retained.lifecycle?.resources[0].cleanupState, "active");
-    assert.equal(
-      await readFile(join(dirtyResource.path, "dirty.txt"), "utf8"),
-      "preserve\n",
-    );
-
-    const recovery = await createTask("partial acquisition recovery");
-    const recoveryOwner = {
-      ...owner,
-      sessionId: `${owner.sessionId}-recovery`,
-    };
-    const acquiredThenFailed = { value: false };
-    const recoveryService = new TaskLifecycleService({
-      store,
-      now: () => now,
-      uuid: nextUuid,
-      executionTimeoutMs: 10 * 60_000,
-      pool: {
-        ...runtime.pool,
-        list: runtime.pool.list.bind(runtime.pool),
-        withClaimObservation: runtime.pool.withClaimObservation.bind(
-          runtime.pool,
-        ),
-        release: runtime.pool.release.bind(runtime.pool),
-        async acquire(request, poolOwner, identity) {
-          const result = await runtime.pool.acquire(
-            request,
-            poolOwner,
-            identity,
-          );
-          if (!acquiredThenFailed.value) {
-            acquiredThenFailed.value = true;
-            throw new Error("simulated response loss after acquisition");
-          }
-          return result;
-        },
-      },
-      checkAdapters: adapters,
-    });
-    await recoveryService.claim(recovery, recoveryOwner, "claim-recovery");
-    await assert.rejects(
-      recoveryService.acquireWorktree(
-        {
-          taskId: recovery,
-          repository: "repo-b",
-          branch: "integration/recovery",
-        },
-        recoveryOwner,
-        "recover-acquire",
-      ),
-      /simulated response loss/,
-    );
-    const recovered = await recoveryService.acquireWorktree(
-      {
-        taskId: recovery,
-        repository: "repo-b",
-        branch: "integration/recovery",
-      },
-      recoveryOwner,
-      "recover-acquire",
-    );
-    assert.equal(recovered.lifecycle?.resources.length, 1);
-    assert.equal(recovered.lifecycle?.resources[0].cleanupState, "active");
-    assert.equal(
-      (await runtime.pool.list("repo-b")).repositories[0].worktrees.filter(
-        (worktree) =>
-          worktree.claimId === recovered.lifecycle?.resources[0].claimId,
-      ).length,
-      1,
-    );
   } finally {
     assert.ok(root.startsWith(prefix));
     await rm(root, { recursive: true, force: true });
@@ -604,11 +406,6 @@ if (command === "list") {
 `,
     );
     await chmod(fakeBd, 0o755);
-    const poolConfig = join(root, "pool.json");
-    await writeFile(
-      poolConfig,
-      JSON.stringify({ repositoryRoot: root, repositories: [] }),
-    );
 
     const result = await execFileAsync(
       process.execPath,
@@ -616,8 +413,6 @@ if (command === "list") {
         join(process.cwd(), "scripts", "report-lifecycle-migration.mjs"),
         "--db",
         join(root, ".beads"),
-        "--pool-config",
-        poolConfig,
       ],
       {
         cwd: process.cwd(),
@@ -658,23 +453,11 @@ test("migration report classifies candidates without mutation", () => {
     },
     { id: "jp-deferred", status: "deferred" },
     { id: "jp-done", status: "closed" },
-    {
-      id: "jp-retained",
-      status: "in_progress",
-      metadata: {
-        piLifecycle: {
-          version: 1,
-          phase: "active",
-          resources: [{ claimId: "claim-1", cleanupState: "active" }],
-        },
-      },
-    },
   ];
 
   const report = classifyMigrationCandidates(
     issues,
     new Set(["jp-ready"]),
-    new Set(["claim-1"]),
     Date.parse("2026-09-18T00:00:00Z"),
   );
   const rendered = formatMigrationReport(report);
@@ -685,8 +468,5 @@ test("migration report classifies candidates without mutation", () => {
   assert.match(rendered, /stale_in_progress count=1 ids=jp-stale/);
   assert.match(rendered, /deferred count=1 ids=jp-deferred/);
   assert.match(rendered, /done count=1 ids=jp-done/);
-  assert.match(
-    rendered,
-    /retained_resource_candidates count=1 ids=jp-retained/,
-  );
+  assert.doesNotMatch(rendered, /retained_resource/);
 });

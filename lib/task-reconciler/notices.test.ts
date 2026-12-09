@@ -457,13 +457,13 @@ test("optional manual reminders are evaluated and deduplicated without polling",
   assert.equal(check.nextCheckAt, null);
 });
 
-test("successful delivery with retained resources warns about cleanup once instead of implying completion", async () => {
+test("a legacy unreleased worktree resource does not raise a cleanup notice", async () => {
   const { withCheck, check, resource, NOW } = await import(
     "../task-lifecycle/v2-test-fixtures.js"
   );
   const row: BeadsIssue = {
-    id: "jp-cleanup",
-    title: "Cleanup task",
+    id: "jp-legacy",
+    title: "Legacy task",
     status: "open",
     labels: [],
     lifecycle: withCheck({
@@ -474,18 +474,12 @@ test("successful delivery with retained resources warns about cleanup once inste
         lastObservation: "Delivered",
         lastCheckedAt: NOW,
       }),
-      resources: [resource()],
+      resources: [resource({ cleanupState: "release_pending" })],
     }),
   };
   const first = selectReconciliationNotices([row], health, null);
-  assert.equal(first.notices.length, 1);
-  assert.match(first.notices[0].message, /cleanup.*pending/i);
   assert.doesNotMatch(
-    first.notices[0].message,
-    /task completed|check satisfied/,
-  );
-  assert.equal(
-    selectReconciliationNotices([row], health, first.cursor).notices.length,
-    0,
+    first.notices.map((notice) => notice.message).join("\n"),
+    /cleanup|worktree/i,
   );
 });

@@ -1057,7 +1057,7 @@ test("renders overdue checks and retained resources as waiting warnings", () => 
   );
 
   assert.match(rendered, /check overdue/);
-  assert.match(rendered, /retained worktree claim-1/);
+  assert.doesNotMatch(rendered, /worktree/);
   assert.equal(classified.readiness, "waiting");
 });
 

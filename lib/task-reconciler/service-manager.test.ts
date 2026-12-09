@@ -8,7 +8,7 @@ import {
   manageService,
   type ServiceManagerDependencies,
 } from "./service-manager.js";
-import type { RuntimeBuild } from "./runtime-build.js";
+import { digest, type RuntimeBuild } from "./runtime-build.js";
 
 async function fixture(t: TestContext) {
   const f = await configFixture(t);
@@ -16,18 +16,6 @@ async function fixture(t: TestContext) {
   await fs.mkdir(home, { mode: 0o700 });
   const uid = process.getuid!();
   const canonicalStore = await fs.realpath(String(f.raw.store));
-  await fs.mkdir(join(f.root, "repos"));
-  await fs.writeFile(
-    String(f.raw.poolConfigPath),
-    JSON.stringify({
-      version: 2,
-      root: join(f.root, "pool"),
-      repositoryRoot: join(f.root, "repos"),
-      defaultCapacity: 3,
-      exclude: [],
-      repositories: [],
-    }),
-  );
   const calls: {
     file: string;
     args: readonly string[];
@@ -459,7 +447,6 @@ test("uninstall removes only owned service files and leaves source inputs intact
   await assert.rejects(fs.access(installed.paths.agent));
   await fs.access(f.configPath);
   await fs.access(String(f.raw.store));
-  await fs.access(String(f.raw.poolConfigPath));
 });
 
 test("partial definition publication restores a usable stopped administration path", async (t) => {
@@ -678,14 +665,21 @@ test("uninstall refuses a live singleton even when health is unavailable", async
   }
 });
 
-test("invalid pool configuration is rejected before building a service", async (t) => {
+test("a deployment installed with the retired pool.json still verifies", async (t) => {
   const f = await fixture(t);
-  await fs.writeFile(String(f.raw.poolConfigPath), "{}");
-  await assert.rejects(
-    manageService("install", f.configPath, f.deps),
-    /pool|config/,
+  const installed = await manageService("install", f.configPath, f.deps);
+  const deployment = join(installed.paths.root, "runtimes");
+  const [id] = await fs.readdir(deployment);
+  const inventoryPath = join(deployment, id, "deployment.json");
+  const inventory = JSON.parse(await fs.readFile(inventoryPath, "utf8"));
+  const body = "{}";
+  await fs.writeFile(join(deployment, id, "pool.json"), body, { mode: 0o600 });
+  inventory.files["pool.json"] = digest(body);
+  await fs.writeFile(inventoryPath, JSON.stringify(inventory), { mode: 0o600 });
+  assert.equal(
+    (await manageService("status", f.configPath, f.deps)).installed,
+    true,
   );
-  assert.equal(f.buildCalls, 0);
 });
 
 test("first-install compiler failure can be retried without manual directory deletion", async (t) => {
@@ -734,7 +728,6 @@ test("installed stop and status do not depend on source configuration assets", a
   const f = await fixture(t);
   await manageService("install", f.configPath, f.deps);
   await manageService("start", f.configPath, f.deps);
-  await fs.unlink(String(f.raw.poolConfigPath));
   await fs.unlink(String(f.raw.lifecycleConfigPath));
   assert.equal(
     (await manageService("status", f.configPath, f.deps)).installed,
@@ -823,7 +816,6 @@ test("rollback uses retained assets despite missing source policies and stale so
   await manageService("install", f.configPath, f.deps);
   f.version = "fixture-v2";
   await manageService("update", f.configPath, f.deps);
-  await fs.unlink(String(f.raw.poolConfigPath));
   await fs.unlink(String(f.raw.lifecycleConfigPath));
   f.raw.executables = {
     node: process.execPath,

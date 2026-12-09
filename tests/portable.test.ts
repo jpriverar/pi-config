@@ -393,11 +393,9 @@ test("accepts parser token names and derived expressions", () => {
   assert.equal(result.status, 0, String(result.stderr));
 });
 
-test("accepts lifecycle docs and the reviewed pool config", () => {
-  const repositoryRoot = ["~", "dd"].join("/");
+test("accepts lifecycle docs", () => {
   const fixture = createFixture({
     "docs/spec.md": "# Lifecycle specification\n",
-    "extensions/worktree-pool/config.json": `${JSON.stringify({ root: `${repositoryRoot}/.worktree-pools`, repositoryRoot }, null, 2)}\n`,
   });
   const result = fixture.run();
 

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -15,7 +15,6 @@ const expectedExtensions = [
   "./extensions/herdr-clone/index.ts",
   "./extensions/session-clear/index.ts",
   "./extensions/wakeups/index.ts",
-  "./extensions/worktree-pool/index.ts",
   "./extensions/task-lifecycle/index.ts",
   "./extensions/project-status/index.ts",
   "./extensions/tasks-overlay/index.ts",
@@ -69,31 +68,15 @@ test("package manifest exposes the public Pi package contract", async () => {
   );
 });
 
-test("personal core owns a task-agnostic worktree pool", () => {
-  const extensionRoot = join(root, "extensions/worktree-pool");
+test("the worktree pool is not shipped", () => {
   assert.ok(
-    existsSync(join(extensionRoot, "pool.ts")),
-    "worktree pool core must ship with personal core",
+    !existsSync(join(root, "extensions/worktree-pool")),
+    "worktree pool was replaced by the external git dd worktree-pool CLI",
   );
-
-  const source = existsSync(extensionRoot)
-    ? readdirSync(extensionRoot)
-        .filter((name) => name.endsWith(".ts") && !name.endsWith(".test.ts"))
-        .map((name) => readFileSync(join(extensionRoot, name), "utf8"))
-        .join("\n")
-    : "";
-  for (const forbidden of [
-    "piLifecycle",
-    "LifecycleIssue",
-    "taskId",
-    "BEADS_DIR",
-    '"bd"',
-  ]) {
-    assert.ok(
-      !source.includes(forbidden),
-      `pool source contains task concern ${forbidden}`,
-    );
-  }
+  assert.ok(
+    !readFileSync(join(root, "package.json"), "utf8").includes("worktree-pool"),
+    "package manifest must not load a worktree-pool extension",
+  );
 });
 
 test("task lifecycle ships the reviewed runtime configuration", () => {

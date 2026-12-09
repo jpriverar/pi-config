@@ -15,7 +15,6 @@ import {
   requestReconciliation,
   ReconciliationUnknownResultError,
 } from "../lib/task-reconciler/client.js";
-import { localPidState } from "../lib/task-reconciler/files.js";
 import { readDaemonHealth } from "../lib/task-reconciler/health.js";
 import { runBoundedCommand } from "../lib/task-reconciler/commands.js";
 import {
@@ -25,10 +24,7 @@ import {
 import { createLifecycleStore } from "../lib/task-lifecycle/beads-store.js";
 import { TaskLifecycleService } from "../lib/task-lifecycle/service.js";
 import { fingerprintCheck } from "../lib/task-lifecycle/reconciliation.js";
-import {
-  loadWorktreePoolRuntime,
-  poolGitArguments,
-} from "../extensions/worktree-pool/runtime.js";
+import { resource } from "../lib/task-lifecycle/v2-test-fixtures.js";
 
 const packageRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 async function until(predicate: () => Promise<boolean>, label: string) {
@@ -40,7 +36,7 @@ async function until(predicate: () => Promise<boolean>, label: string) {
 }
 
 test(
-  "built daemon survives queue pressure, uncertain replies and restart without unsafe cleanup",
+  "built daemon survives queue pressure, uncertain replies and restart without touching legacy worktree resources",
   { timeout: 120000 },
   async (t) => {
     const root = await fs.mkdtemp("/tmp/pi-recs-e2e-");
@@ -54,33 +50,12 @@ test(
       await fs.rm(root, { recursive: true, force: true });
     });
     const db = join(root, "db");
-    const repos = join(root, "repos");
-    const repo = join(repos, "repo");
     await fs.mkdir(db);
-    await fs.mkdir(repo, { recursive: true });
     const env = {
       HOME: root,
       PATH: `${dirname(process.execPath)}:/usr/bin:/bin`,
       GIT_TERMINAL_PROMPT: "0",
     };
-    const git = (cwd: string, args: string[]) =>
-      runBoundedCommand("/usr/bin/git", poolGitArguments(cwd, args), { env });
-    assert.equal((await git(repo, ["init", "-b", "main"])).code, 0);
-    assert.equal(
-      (
-        await git(repo, [
-          "-c",
-          "user.name=Fixture",
-          "-c",
-          "user.email=fixture@example.com",
-          "commit",
-          "--allow-empty",
-          "-m",
-          "fixture",
-        ])
-      ).code,
-      0,
-    );
     const bd = join(root, "bd.mjs");
     const gh = join(root, "gh.mjs");
     await fs.copyFile(
@@ -115,22 +90,14 @@ test(
     dirty.lifecycle!.activeCheck = null;
     legacyLifecycle(dirty.lifecycle!).waiting = null;
     dirty.status = "open";
+    for (const task of [dirty, renewed])
+      task.lifecycle!.resources = [
+        resource({ cleanupState: "release_pending" }),
+      ];
     tasks.push(manual, merged, failed, retained, renewed, dirty);
     await fs.writeFile(join(db, "rows.json"), JSON.stringify(tasks));
     const policy = join(root, "policy.json");
-    const poolConfig = join(root, "pool.json");
     await fs.writeFile(policy, JSON.stringify(fixturePolicy));
-    await fs.writeFile(
-      poolConfig,
-      JSON.stringify({
-        version: 2,
-        root: join(root, "pool"),
-        repositoryRoot: repos,
-        defaultCapacity: 3,
-        exclude: [],
-        repositories: [],
-      }),
-    );
     const configPath = join(root, "config.json");
     await fs.writeFile(
       configPath,
@@ -138,7 +105,8 @@ test(
         version: 1,
         store: db,
         runtimeRoot: join(root, "run"),
-        poolConfigPath: poolConfig,
+        // Legacy field from before the worktree pool was removed; the daemon must ignore it.
+        poolConfigPath: join(root, "removed-pool.json"),
         lifecycleConfigPath: policy,
         executables: { node: process.execPath, bd, gh, git: "/usr/bin/git" },
         githubAccounts: { example: "account-one" },
@@ -154,24 +122,9 @@ test(
     const execBd = (_command: string, args: readonly string[]) =>
       runBoundedCommand(bd, args, { env });
     const store = createLifecycleStore(execBd, { store: config.store });
-    const runtime = await loadWorktreePoolRuntime(["repo"], "identity", {
-      configPath: poolConfig,
-      home: root,
-      realpath: fs.realpath,
-      runGit: git,
-      uuid: randomUUID,
-      operationLock: {
-        hostname: hostname(),
-        now: Date.now,
-        sleep: delay,
-        isPidAlive: localPidState,
-        timeoutMs: 5000,
-      },
-    });
     let now = Date.now() - 24 * 60 * 60 * 1000;
     const service = new TaskLifecycleService({
       store,
-      pool: runtime.pool,
       ...fixturePolicy,
       now: () => now,
       uuid: randomUUID,
@@ -183,49 +136,9 @@ test(
       sessionId: "fixture-dirty-owner",
     };
     await service.claim("dirty", owner);
-    const acquired = await runtime.pool.acquire(
-      {
-        repository: "repo",
-        branch: "jpriverar/fixture-dirty",
-        startPoint: "main",
-      },
-      owner,
-    );
-    await service.recordWorktreeAcquire(
-      {
-        taskId: "dirty",
-        repository: "repo",
-        branch: "jpriverar/fixture-dirty",
-      },
-      acquired,
-      owner,
-      "fixture-acquire",
-    );
-    await fs.writeFile(
-      join(acquired.path, "dirty.txt"),
-      "fixture work must survive reconciliation",
-    );
     now = Date.now() - 10 * 60 * 1000;
     const renewalOwner = { ...owner, sessionId: "fixture-renewed-owner" };
     await service.claim("renewed", renewalOwner);
-    const renewalResource = await runtime.pool.acquire(
-      {
-        repository: "repo",
-        branch: "jpriverar/fixture-renewed",
-        startPoint: "main",
-      },
-      renewalOwner,
-    );
-    await service.recordWorktreeAcquire(
-      {
-        taskId: "renewed",
-        repository: "repo",
-        branch: "jpriverar/fixture-renewed",
-      },
-      renewalResource,
-      renewalOwner,
-      "fixture-renewal-acquire",
-    );
     const built = await buildReconciler({ packageRoot });
     async function start() {
       const child = spawn(
@@ -293,16 +206,13 @@ test(
       renewedExpiry,
     );
     assert.equal(afterRenewal.lifecycle!.phase, "active");
-    assert.equal(afterRenewal.lifecycle!.resources[0].cleanupState, "active");
-    await fs.access(renewalResource.path);
     assert.equal(
-      await fs.readFile(join(acquired.path, "dirty.txt"), "utf8"),
-      "fixture work must survive reconciliation",
+      afterRenewal.lifecycle!.resources[0].cleanupState,
+      "release_pending",
     );
-    assert.ok(
-      (await store.show("dirty")).lifecycle!.resources.every(
-        (r) => r.cleanupState !== "released",
-      ),
+    assert.equal(
+      (await store.show("dirty")).lifecycle!.resources[0].cleanupState,
+      "release_pending",
     );
     const replies = await Promise.all([
       requestReconciliation(config, {
@@ -422,10 +332,8 @@ test(
       if (done) await done;
       await fs.rm(root, { recursive: true, force: true });
     });
-    const db = join(root, "db"),
-      repos = join(root, "repos");
+    const db = join(root, "db");
     await fs.mkdir(db);
-    await fs.mkdir(repos);
     const bd = join(root, "bd.mjs"),
       gh = join(root, "gh.mjs");
     await fs.writeFile(
@@ -449,22 +357,10 @@ test(
     const task = issue(paused, "blocked");
     await fs.writeFile(join(db, "rows.json"), JSON.stringify([task]));
     const policy = join(root, "policy.json"),
-      pool = join(root, "pool.json"),
       configPath = join(root, "config.json");
     await fs.writeFile(
       policy,
       JSON.stringify({ ...fixturePolicy, lifecycleWriteVersion: 2 }),
-    );
-    await fs.writeFile(
-      pool,
-      JSON.stringify({
-        version: 2,
-        root: join(root, "pool"),
-        repositoryRoot: repos,
-        defaultCapacity: 3,
-        exclude: [],
-        repositories: [],
-      }),
     );
     await fs.writeFile(
       configPath,
@@ -472,7 +368,6 @@ test(
         version: 1,
         store: db,
         runtimeRoot: join(root, "run"),
-        poolConfigPath: pool,
         lifecycleConfigPath: policy,
         executables: { node: process.execPath, bd, gh, git: "/usr/bin/git" },
         githubAccounts: {},

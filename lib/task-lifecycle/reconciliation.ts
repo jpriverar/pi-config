@@ -14,7 +14,7 @@ import type {
 export interface ReconciliationCandidate {
   taskId: string;
   eligibleAtMs: number;
-  reasons: readonly ("resource" | "dependency" | "check")[];
+  reasons: readonly ("dependency" | "check")[];
 }
 
 export interface ReconciliationScan {
@@ -58,33 +58,6 @@ export function selectDueCandidates(
     const reasons: ReconciliationCandidate["reasons"][number][] = [];
     const deadlines: number[] = [];
     const enteredAt = Date.parse(lifecycle.stateEnteredAt);
-    if (
-      lifecycle.phase === "active" ||
-      (lifecycle.version === 2 && lifecycle.owner !== null)
-    ) {
-      const pending = lifecycle.resources.filter(
-        (r) =>
-          r.cleanupState === "acquiring" ||
-          r.cleanupState === "release_pending",
-      );
-      if (pending.length > 0) {
-        reasons.push("resource");
-        for (const resource of pending) {
-          const suffix =
-            resource.cleanupState === "acquiring"
-              ? "acquiring"
-              : "release-pending";
-          const transition = lifecycle.transitionHistory.find(
-            (t) => t.operationId === `${resource.operationId}:${suffix}`,
-          );
-          deadlines.push(
-            Date.parse(
-              transition?.at ?? resource.acquiredAt ?? lifecycle.stateEnteredAt,
-            ),
-          );
-        }
-      }
-    }
     if (conditionKind(lifecycle) === "dependency") {
       const blockers = issue.dependencies.filter(
         (dep) => dep.dependencyType === "blocks",

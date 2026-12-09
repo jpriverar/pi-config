@@ -1,6 +1,5 @@
 import type { BeadsClient, BeadsIssue } from "../../lib/beads.js";
 import { resolveOwnedTask } from "../../lib/session-identity.js";
-import { requiresCompletionCleanup } from "../../lib/task-lifecycle/presentation.js";
 import type {
   LifecycleCheck,
   LifecycleMetadata,
@@ -127,11 +126,6 @@ export function selectOwnedTaskContext(
   const description = issue.description?.trim() ? issue.description : null;
   const warnings = [
     ...(issue.taskContextWarnings ?? []),
-    ...(requiresCompletionCleanup(lifecycle)
-      ? [
-          "The completion check is satisfied, but retained worktrees need explicit cleanup before closing.",
-        ]
-      : []),
     ...(viewWarning ? [viewWarning] : []),
     ...(outsideLegacyView
       ? ["Owned task is outside the selected view; ownership is unchanged."]

@@ -80,8 +80,6 @@ test("packaged plugin runs outside the checkout without node_modules", async (t)
       warningErrorCount: 3,
     }),
   );
-  const pool = join(root, "pool.json");
-  await writeFile(pool, "{}");
   const config = join(root, "config.json");
   await writeFile(
     config,
@@ -89,7 +87,8 @@ test("packaged plugin runs outside the checkout without node_modules", async (t)
       version: 1,
       store,
       lifecycleConfigPath: policy,
-      poolConfigPath: pool,
+      // Legacy field from before the worktree pool was removed; the runtime must ignore it.
+      poolConfigPath: join(root, "removed-pool.json"),
       stateDirectory: join(root, "state"),
     }),
   );
@@ -113,6 +112,12 @@ test("packaged plugin runs outside the checkout without node_modules", async (t)
         ],
         env,
       }),
+    );
+    const tools = (await client.listTools()).tools.map((tool) => tool.name);
+    assert.ok(tools.includes("task_claim"));
+    assert.deepEqual(
+      tools.filter((name) => name.startsWith("worktree_")),
+      [],
     );
     const args = { invocationId: "package-probe", taskId: "not-a-real-task" };
     const prepared = await client.callTool({

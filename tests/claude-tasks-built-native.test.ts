@@ -74,7 +74,6 @@ test(
       );
     const before = await show();
     const lifecycleConfigPath = join(root, "lifecycle.json");
-    const poolConfigPath = join(root, "pool.json");
     await writeFile(
       lifecycleConfigPath,
       JSON.stringify({
@@ -89,7 +88,6 @@ test(
         warningErrorCount: 3,
       }),
     );
-    await writeFile(poolConfigPath, "{}");
     const config = join(root, "config.json");
     await writeFile(
       config,
@@ -97,7 +95,6 @@ test(
         version: 1,
         store,
         lifecycleConfigPath,
-        poolConfigPath,
         stateDirectory: join(root, "state"),
       }),
     );

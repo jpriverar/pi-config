@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import { normalizeMetadata, type BeadsIssue } from "../beads.js";
 import type { LifecycleCheck } from "../task-lifecycle/types.js";
-import { requiresCompletionCleanup } from "../task-lifecycle/presentation.js";
 import type { DaemonHealth } from "./health.js";
 
 export const MAX_NOTICE_CURSOR_BYTES = 128 * 1024;
@@ -83,17 +82,8 @@ function wakes(
 function observation(issue: BeadsIssue) {
   const l = issue.lifecycle!;
   const check = l.activeCheck ?? l.checkHistory.at(-1);
-  const cleanupRequired = requiresCompletionCleanup(l);
-  const pending = l.resources
-    .filter(
-      (r) =>
-        r.cleanupState === "release_pending" ||
-        (cleanupRequired && r.cleanupState !== "released"),
-    )
-    .map((r) => r.id);
   let kind = l.phase as string;
-  if (pending.length) kind = "cleanup";
-  else if (check?.state === "error" && check.errorCount >= 3) kind = "error";
+  if (check?.state === "error" && check.errorCount >= 3) kind = "error";
   else if (check?.state === "action_required") kind = "action_required";
   else if (
     l.activeCheck?.kind === "manual" &&
@@ -110,7 +100,7 @@ function observation(issue: BeadsIssue) {
     "action_required",
     "manual",
   ].includes(kind);
-  const signature = `${kind}:${hash([checkEvent ? null : l.phase, checkEvent ? null : issue.status, check?.id, kind, pending, kind === "error" || kind === "action_required" ? check?.lastObservation : null])}`;
+  const signature = `${kind}:${hash([checkEvent ? null : l.phase, checkEvent ? null : issue.status, check?.id, kind, kind === "error" || kind === "action_required" ? check?.lastObservation : null])}`;
   return { kind, signature, check };
 }
 function noticeText(value: string, limit: number): string {
@@ -201,8 +191,8 @@ export function selectReconciliationNotices(
     let message: string | undefined;
     let level: "info" | "warning" = "info";
     if (
-      ["cleanup", "error", "action_required", "manual"].includes(kind) &&
-      (kind === "cleanup" || wakes(check, kind))
+      ["error", "action_required", "manual"].includes(kind) &&
+      wakes(check, kind)
     ) {
       level = "warning";
       const task = taskContext(issue);
@@ -210,13 +200,11 @@ export function selectReconciliationNotices(
         noticeText(check?.lastObservation ?? "", 240) ||
         "no reason recorded; inspect this task in /tasks";
       message =
-        kind === "cleanup"
-          ? `${task}: worktree cleanup remains pending.`
-          : kind === "error"
-            ? `${task}: reconciliation check has repeated errors: ${detail}`
-            : kind === "manual"
-              ? `${task}: manual review is overdue.`
-              : `${task}: reconciliation check needs attention: ${detail}`;
+        kind === "error"
+          ? `${task}: reconciliation check has repeated errors: ${detail}`
+          : kind === "manual"
+            ? `${task}: manual review is overdue.`
+            : `${task}: reconciliation check needs attention: ${detail}`;
     } else if (prior !== undefined) {
       if (
         (kind === "done" || kind === "satisfied") &&

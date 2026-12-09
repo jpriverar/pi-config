@@ -1,36 +1,20 @@
-import { basename } from "node:path";
-import { isDeepStrictEqual } from "node:util";
 import { normalizeNextStep } from "./next-step.js";
 import { listOwnedTasks, V2LifecycleOperations } from "./v2-service.js";
 import { ownerOf } from "./ownership.js";
 import { nativeStatusV2, validateLifecycleV2 } from "./v2-model.js";
 
-import type { OwnerIdentity } from "../../extensions/worktree-pool/operation-lock.js";
 import {
   nextCheckBackoffMs,
   type CheckAdapterRegistry,
   type CheckObservation,
   type ObserveCheckInput,
 } from "./checks.js";
-import type {
-  AcquireRequest,
-  AcquireResult,
-  ClaimObservationTransaction,
-  PoolListing,
-  PoolWorktreeListing,
-  ReleaseResult,
-  ReleaseTransaction,
-} from "../../extensions/worktree-pool/pool.js";
 import {
   adoptLegacyLifecycle,
   attachArtifact as attachArtifactToLifecycle,
-  beginWorktreeAcquire,
-  beginWorktreeRelease,
   canonicalizeArtifact,
   claimLifecycle,
   closeLifecycle,
-  completeWorktreeAcquire,
-  completeWorktreeRelease,
   createActionableLifecycle,
   deferLifecycle,
   reopenLifecycle,
@@ -63,48 +47,8 @@ import type {
   LifecycleStore,
   LockOwner,
   Mutation,
-  PreparedWorktreeOperation,
   UpdateTaskInput,
-  WorktreeResource,
 } from "./types.js";
-
-export interface TaskLifecyclePoolPort {
-  list(repository?: string): Promise<PoolListing>;
-  withClaimObservation<T>(
-    repository: string,
-    claimId: string,
-    owner: OwnerIdentity,
-    operation: ClaimObservationTransaction<T>,
-  ): Promise<T>;
-  acquire(
-    request: AcquireRequest,
-    owner: OwnerIdentity,
-    identity: { claimId: string; pathId: string },
-  ): Promise<AcquireResult>;
-  release(
-    repository: string,
-    claimId: string,
-    owner: OwnerIdentity,
-    transaction: ReleaseTransaction,
-  ): Promise<ReleaseResult>;
-}
-
-export interface TaskWorktreeAcquireRequest extends AcquireRequest {
-  taskId: string;
-}
-
-export class WorktreeAssociationError extends Error {
-  constructor(
-    kind: "pending" | "missing" | "ambiguous" | "contradictory",
-    claimId: string,
-  ) {
-    super(
-      kind === "pending"
-        ? `pending worktree association ${safeIdentifier(claimId)} requires reconciliation`
-        : `${kind} worktree association for claim ${safeIdentifier(claimId)}`,
-    );
-  }
-}
 
 export interface TaskLifecycleServiceDependencies {
   store: LifecycleStore;
@@ -115,7 +59,6 @@ export interface TaskLifecycleServiceDependencies {
   activityWriteIntervalMs?: number;
   prPollIntervalMs?: number;
   maxBackoffMs?: number;
-  pool?: TaskLifecyclePoolPort;
   checkAdapters?: CheckAdapterRegistry;
 }
 
@@ -247,9 +190,7 @@ export class TaskLifecycleService {
         expiresAt: new Date(nowMs + this.deps.executionTimeoutMs).toISOString(),
         resourceSnapshot: {
           observedAt: now,
-          resourceIds: lifecycle.resources
-            .filter((resource) => resource.cleanupState !== "released")
-            .map((resource) => resource.id),
+          resourceIds: [],
         },
       });
       return this.mutation(issue, operationId, "in_progress", next);
@@ -376,7 +317,6 @@ export class TaskLifecycleService {
       const lifecycle = requireManaged(issue);
       if (hasOperation(lifecycle, operationId)) return null;
       requireCurrentOwner(taskId, lifecycle, owner);
-      requireReleasedWorktrees(taskId, lifecycle, "task_wait");
       const updated = await addBlockers(blockers);
       const next = waitLifecycle(requireManaged(updated), {
         operationId,
@@ -397,12 +337,10 @@ export class TaskLifecycleService {
     const lifecycle = requireManaged(current);
     if (hasOperation(lifecycle, operationId)) return current;
     requireCurrentOwner(taskId, lifecycle, owner);
-    requireReleasedWorktrees(taskId, lifecycle, "task_wait");
     const now = this.nowIso();
     return this.deps.store.mutate(taskId, owner, (issue) => {
       const latest = requireManaged(issue);
       requireCurrentOwner(taskId, latest, owner);
-      requireReleasedWorktrees(taskId, latest, "task_wait");
       const next = waitLifecycle(latest, {
         operationId,
         now,
@@ -435,12 +373,10 @@ export class TaskLifecycleService {
     if (kind === "check" && lifecycle.activeCheck === null) {
       throw new Error(`task ${taskId} has no active check to wait on`);
     }
-    requireReleasedWorktrees(taskId, lifecycle, "task_wait");
     const now = this.nowIso();
     return this.deps.store.mutate(taskId, owner, (issue) => {
       const latest = requireManaged(issue);
       requireCurrentOwner(taskId, latest, owner);
-      requireReleasedWorktrees(taskId, latest, "task_wait");
       const next = waitLifecycle(latest, {
         operationId,
         now,
@@ -468,12 +404,10 @@ export class TaskLifecycleService {
     const lifecycle = requireManaged(current);
     if (hasOperation(lifecycle, operationId)) return current;
     requireCurrentOwner(taskId, lifecycle, owner);
-    requireReleasedWorktrees(taskId, lifecycle, "task_defer");
     const now = this.nowIso();
     return this.deps.store.mutate(taskId, owner, (issue) => {
       const latest = requireManaged(issue);
       requireCurrentOwner(taskId, latest, owner);
-      requireReleasedWorktrees(taskId, latest, "task_defer");
       const next = deferLifecycle(latest, { operationId, now, reason });
       return this.mutation(issue, operationId, "deferred", next);
     });
@@ -497,14 +431,12 @@ export class TaskLifecycleService {
         `task ${taskId} has an unresolved condition and cannot be completed`,
       );
     }
-    requireReleasedWorktrees(taskId, lifecycle, "task_close");
     const now = this.nowIso();
     return this.deps.store.mutate(taskId, owner, (issue) => {
       const latest = requireManaged(issue);
       if (latest.phase === "active") {
         requireCurrentOwner(taskId, latest, owner);
       }
-      requireReleasedWorktrees(taskId, latest, "task_close");
       if (disposition.kind === "completed" && hasUnresolvedCondition(issue)) {
         throw new Error(
           `task ${taskId} has an unresolved condition and cannot be completed`,
@@ -577,23 +509,13 @@ export class TaskLifecycleService {
     owner: LockOwner,
   ): Promise<ReconciliationPreparation> {
     if (this.deps.lifecycleWriteVersion === 2)
-      return this.v2.prepareReconciliation(request, owner, (issue) =>
-        this.reconcileWorktreeResources(
-          request.taskId,
-          issue,
-          issue.lifecycle,
-          owner,
-        ),
-      );
+      return this.v2.prepareReconciliation(request, owner);
     const operationId = reconciliationOperationId(request);
     const taskId = request.taskId;
-    let current = await this.deps.store.show(taskId);
-    let didLocalWork = false;
+    const current = await this.deps.store.show(taskId);
     const complete = (
       issue: LifecycleIssue,
-      outcome: ReconcileResult["outcome"] = didLocalWork
-        ? "applied"
-        : "unchanged",
+      outcome: ReconcileResult["outcome"] = "unchanged",
     ): ReconciliationPreparation => ({ kind: "complete", issue, outcome });
     if (reconciliationAlreadyApplied(current, operationId))
       return complete(current, "already_applied");
@@ -621,28 +543,9 @@ export class TaskLifecycleService {
         );
     };
     validateManual(current);
-    let lifecycle = current.lifecycle === null ? null : requireManaged(current);
+    const lifecycle =
+      current.lifecycle === null ? null : requireManaged(current);
     if (lifecycle === null) return complete(current);
-    if (lifecycle.phase === "active") {
-      if (
-        lifecycle.resources.some(
-          (resource) =>
-            resource.cleanupState === "acquiring" ||
-            resource.cleanupState === "release_pending",
-        )
-      ) {
-        const before = current;
-        current = await this.reconcileWorktreeResources(
-          taskId,
-          current,
-          lifecycle,
-          owner,
-        );
-        didLocalWork = !isDeepStrictEqual(before.lifecycle, current.lifecycle);
-      }
-      lifecycle = current.lifecycle === null ? null : requireManaged(current);
-      if (lifecycle === null) return complete(current, "stale");
-    }
     if (
       (lifecycle.phase !== "waiting" && lifecycle.phase !== "active") ||
       lifecycle.waiting === null
@@ -1005,507 +908,6 @@ export class TaskLifecycleService {
     return results;
   }
 
-  async preflightWorktreeAcquire(
-    request: TaskWorktreeAcquireRequest,
-    owner: LockOwner,
-  ): Promise<void> {
-    const issue = await this.deps.store.show(request.taskId);
-    const lifecycle = this.writableLifecycle(issue);
-    requireCurrentOwner(request.taskId, lifecycle, owner);
-    const reconciled = await this.reconcileWorktreeResources(
-      request.taskId,
-      issue,
-      lifecycle,
-      owner,
-      lifecycle.resources.filter((resource) =>
-        isExecutionRelease(lifecycle, resource),
-      ),
-    );
-    await this.assertHealthyAssociations(
-      this.writableLifecycle(reconciled),
-      this.requirePool(),
-    );
-  }
-
-  async recordWorktreeAcquire(
-    request: TaskWorktreeAcquireRequest,
-    acquired: AcquireResult,
-    owner: LockOwner,
-    operationId: string = this.deps.uuid(),
-  ): Promise<LifecycleIssue> {
-    const pool = this.requirePool();
-    const current = await this.deps.store.show(request.taskId);
-    const lifecycle = this.writableLifecycle(current);
-    requireResourceOwnerSession(request.taskId, lifecycle, owner.sessionId);
-    if (
-      !lifecycle.resources.some(
-        (resource) => resource.claimId === acquired.claimId,
-      )
-    )
-      requireCurrentOwner(request.taskId, lifecycle, owner);
-
-    const listing = await pool.list(request.repository);
-    if (listing.repositories.length !== 1) {
-      throw new Error(
-        `repository ${request.repository} resolved to ${listing.repositories.length} pool identities`,
-      );
-    }
-    const repository = listing.repositories[0];
-    const matches = repository.worktrees.filter(
-      (worktree) => worktree.claimId === acquired.claimId,
-    );
-    if (matches.length !== 1) {
-      throw new Error(
-        `${matches.length === 0 ? "missing" : "ambiguous"} worktree association for claim ${acquired.claimId}`,
-      );
-    }
-    const observation = matches[0];
-    if (
-      !sameBranch(request.branch, acquired.branch) ||
-      observation.path !== acquired.path ||
-      observation.head !== acquired.head
-    ) {
-      throw new Error(
-        `contradictory worktree association for claim ${acquired.claimId}`,
-      );
-    }
-    const pathId = pathIdFromManagedPath(acquired.path, acquired.claimId);
-    const candidate: WorktreeResource = {
-      id: `worktree:${acquired.claimId}`,
-      kind: "worktree",
-      repository: repository.name,
-      claimId: acquired.claimId,
-      pathId,
-      operationId,
-      path: acquired.path,
-      branch: acquired.branch,
-      branchArtifactId: null,
-      acquiredAt: null,
-      releasedAt: null,
-      cleanupState: "acquiring",
-    };
-    assertValidAssociation(candidate, observation);
-    await this.assertHealthyAssociations(lifecycle, pool, acquired.claimId);
-
-    const poolObservation = observation;
-    const now = this.nowIso();
-    return this.deps.store.mutate(request.taskId, owner, (issue) => {
-      const latest = this.writableLifecycle(issue);
-      requireResourceOwnerSession(request.taskId, latest, owner.sessionId);
-      const existing = latest.resources.find(
-        (resource) => resource.claimId === acquired.claimId,
-      );
-      if (existing === undefined)
-        requireCurrentOwner(request.taskId, latest, owner);
-      if (existing?.cleanupState === "active") {
-        assertValidAssociation(existing, observation);
-        return unchangedMutation(issue, `${existing.operationId}:active`);
-      }
-      if (existing !== undefined && existing.cleanupState !== "acquiring") {
-        throw new Error(
-          `worktree claim ${acquired.claimId} is ${existing.cleanupState}`,
-        );
-      }
-
-      const effectiveOperationId = existing?.operationId ?? operationId;
-      const acquiring =
-        existing === undefined
-          ? beginWorktreeAcquire(latest, {
-              operationId,
-              claimId: acquired.claimId,
-              pathId,
-              repository: repository.name,
-              branch: acquired.branch,
-              now,
-            })
-          : latest;
-      const next = completeWorktreeAcquire(acquiring, {
-        operationId: effectiveOperationId,
-        claimId: acquired.claimId,
-        path: acquired.path,
-        head: acquired.head,
-        now,
-        observation: poolObservation,
-      });
-      return this.mutation(
-        issue,
-        `${effectiveOperationId}:active`,
-        issue.status,
-        next,
-      );
-    });
-  }
-
-  async prepareWorktreeAcquire(
-    request: TaskWorktreeAcquireRequest,
-    owner: LockOwner,
-    operationId: string = this.deps.uuid(),
-  ): Promise<Extract<PreparedWorktreeOperation, { mode: "acquire" }>> {
-    const pool = this.requirePool();
-    const current = await this.deps.store.show(request.taskId);
-    const before = this.writableLifecycle(current);
-    requireCurrentOwner(request.taskId, before, owner);
-    const reconciled = await this.reconcileWorktreeResources(
-      request.taskId,
-      current,
-      before,
-      owner,
-      before.resources.filter((resource) =>
-        isExecutionRelease(before, resource),
-      ),
-    );
-    const lifecycle = this.writableLifecycle(reconciled);
-
-    const identityListing = await pool.list(request.repository);
-    if (identityListing.repositories.length !== 1) {
-      throw new Error(
-        `repository ${request.repository} resolved to ${identityListing.repositories.length} pool identities`,
-      );
-    }
-    const repository = identityListing.repositories[0].name;
-    const completed = lifecycle.resources.find(
-      (resource) =>
-        resource.operationId === operationId &&
-        resource.cleanupState === "active",
-    );
-    if (
-      completed &&
-      (completed.repository !== repository ||
-        !sameBranch(completed.branch, request.branch))
-    )
-      throw new Error(
-        `worktree operation ${operationId} has a different resource binding`,
-      );
-    const pending =
-      completed ??
-      lifecycle.resources.find(
-        (resource) =>
-          resource.cleanupState === "acquiring" &&
-          resource.repository === repository &&
-          sameBranch(resource.branch, request.branch),
-      );
-    await this.assertHealthyAssociations(lifecycle, pool, pending?.claimId);
-
-    if (pending !== undefined) {
-      return {
-        version: 1,
-        mode: "acquire",
-        taskId: request.taskId,
-        operationId: pending.operationId,
-        claimId: pending.claimId,
-        pathId: pending.pathId,
-        repository: pending.repository,
-      };
-    }
-
-    const claimId = this.deps.uuid();
-    const pathId = this.deps.uuid();
-    const now = this.nowIso();
-    await this.deps.store.mutate(request.taskId, owner, (issue) => {
-      const latest = this.writableLifecycle(issue);
-      requireCurrentOwner(request.taskId, latest, owner);
-      const next = beginWorktreeAcquire(latest, {
-        operationId,
-        claimId,
-        pathId,
-        repository,
-        branch: request.branch,
-        now,
-      });
-      return this.mutation(
-        issue,
-        `${operationId}:acquiring`,
-        issue.status,
-        next,
-      );
-    });
-    return {
-      version: 1,
-      mode: "acquire",
-      taskId: request.taskId,
-      operationId,
-      claimId,
-      pathId,
-      repository,
-    };
-  }
-
-  async finalizeWorktreeAcquire(
-    context: Extract<PreparedWorktreeOperation, { mode: "acquire" }>,
-    acquired: AcquireResult,
-    owner: LockOwner,
-  ): Promise<LifecycleIssue> {
-    if (acquired.claimId !== context.claimId) {
-      throw new Error(
-        `pool returned claim ${acquired.claimId} instead of persisted claim ${context.claimId}`,
-      );
-    }
-    return this.finalizeAcquireResult(
-      context.taskId,
-      owner,
-      context.operationId,
-      context.claimId,
-      acquired,
-    );
-  }
-
-  async acquireWorktree(
-    request: TaskWorktreeAcquireRequest,
-    owner: LockOwner,
-    operationId: string = this.deps.uuid(),
-  ): Promise<LifecycleIssue> {
-    const pool = this.requirePool();
-    const prepared = await this.prepareWorktreeAcquire(
-      request,
-      owner,
-      operationId,
-    );
-    const matches = await exactClaimMatches(
-      pool,
-      prepared.repository,
-      prepared.claimId,
-    );
-    if (matches.length > 1) {
-      throw new Error(
-        `ambiguous worktree association for claim ${prepared.claimId}`,
-      );
-    }
-    const current = this.writableLifecycle(
-      await this.deps.store.show(request.taskId),
-    );
-    const resource = current.resources.find(
-      (candidate) => candidate.claimId === prepared.claimId,
-    );
-    if (!resource)
-      throw new Error(`unknown worktree claim ${prepared.claimId}`);
-    if (matches.length === 1) {
-      assertValidAssociation(resource, matches[0]);
-      return this.finishWorktreeAcquire(
-        request.taskId,
-        owner,
-        prepared.operationId,
-        prepared.claimId,
-        matches[0].path,
-        matches[0].head!,
-        matches[0],
-      );
-    }
-    if (resource.cleanupState !== "acquiring")
-      throw new Error(
-        `completed worktree claim ${prepared.claimId} is missing; inspect it before recovery`,
-      );
-    const acquired = await pool.acquire(
-      {
-        repository: prepared.repository,
-        branch: request.branch,
-        ...(request.startPoint === undefined
-          ? {}
-          : { startPoint: request.startPoint }),
-      },
-      owner,
-      { claimId: prepared.claimId, pathId: prepared.pathId },
-    );
-    return this.finalizeWorktreeAcquire(prepared, acquired, owner);
-  }
-
-  async prepareWorktreeRelease(
-    taskId: string,
-    claimId: string,
-    owner: LockOwner,
-    operationId: string = this.deps.uuid(),
-  ): Promise<Extract<PreparedWorktreeOperation, { mode: "release" }>> {
-    return this.prepareWorktreeReleaseForSession(
-      taskId,
-      claimId,
-      owner,
-      operationId,
-      owner.sessionId,
-    );
-  }
-
-  private async prepareWorktreeReleaseForSession(
-    taskId: string,
-    claimId: string,
-    owner: LockOwner,
-    operationId: string,
-    expectedSessionId: string,
-  ): Promise<Extract<PreparedWorktreeOperation, { mode: "release" }>> {
-    const saved = await this.deps.store.mutate(taskId, owner, (issue) => {
-      const lifecycle = this.writableLifecycle(issue);
-      requireResourceOwnerSession(taskId, lifecycle, expectedSessionId);
-      const resource = lifecycle.resources.find(
-        (candidate) => candidate.claimId === claimId,
-      );
-      if (resource === undefined)
-        throw new Error(`unknown worktree claim ${claimId}`);
-      if (resource.cleanupState === "released") {
-        throw new Error(`worktree claim ${claimId} is already released`);
-      }
-      if (
-        resource.cleanupState === "release_pending" &&
-        !isExecutionRelease(lifecycle, resource)
-      ) {
-        return null;
-      }
-      const now = this.nowIso();
-      const next = beginWorktreeRelease(
-        cancelExecutionRelease(lifecycle, resource, now),
-        { operationId, claimId, now },
-      );
-      return this.mutation(
-        issue,
-        `${operationId}:release-pending`,
-        issue.status,
-        next,
-      );
-    });
-    const resource = this.writableLifecycle(saved).resources.find(
-      (candidate) => candidate.claimId === claimId,
-    )!;
-    return {
-      version: 1,
-      mode: "release",
-      taskId,
-      operationId: resource.operationId,
-      claimId,
-      repository: resource.repository,
-    };
-  }
-
-  async finalizeWorktreeRelease(
-    context: Extract<PreparedWorktreeOperation, { mode: "release" }>,
-    owner: LockOwner,
-  ): Promise<LifecycleIssue> {
-    return this.finishWorktreeRelease(
-      context.taskId,
-      owner,
-      context.operationId,
-      context.claimId,
-    );
-  }
-
-  async releaseWorktree(
-    taskId: string,
-    claimId: string,
-    owner: LockOwner,
-    operationId: string = this.deps.uuid(),
-  ): Promise<LifecycleIssue> {
-    return this.releaseWorktreeForSession(
-      taskId,
-      claimId,
-      owner,
-      operationId,
-      owner.sessionId,
-    );
-  }
-
-  private async releaseWorktreeForSession(
-    taskId: string,
-    claimId: string,
-    owner: LockOwner,
-    operationId: string,
-    expectedSessionId: string,
-  ): Promise<LifecycleIssue> {
-    const pool = this.requirePool();
-    const before = this.writableLifecycle(await this.deps.store.show(taskId));
-    if (
-      before.resources.some(
-        (resource) =>
-          resource.claimId === claimId &&
-          resource.cleanupState === "released" &&
-          resource.operationId === operationId,
-      )
-    ) {
-      return this.deps.store.mutate(taskId, owner, (issue) => {
-        const latest = this.writableLifecycle(issue);
-        requireResourceOwnerSession(taskId, latest, expectedSessionId);
-        if (
-          !latest.resources.some(
-            (resource) =>
-              resource.claimId === claimId &&
-              resource.cleanupState === "released" &&
-              resource.operationId === operationId,
-          )
-        )
-          throw new Error(
-            `worktree release binding changed for claim ${claimId}`,
-          );
-        return null;
-      });
-    }
-    const wasPending = before.resources.some(
-      (resource) =>
-        resource.claimId === claimId &&
-        resource.cleanupState === "release_pending",
-    );
-    const prepared = await this.prepareWorktreeReleaseForSession(
-      taskId,
-      claimId,
-      owner,
-      operationId,
-      expectedSessionId,
-    );
-    if (wasPending) {
-      const matches = await exactClaimMatches(
-        pool,
-        prepared.repository,
-        claimId,
-      );
-      if (matches.length > 1) {
-        throw new Error(`ambiguous worktree association for claim ${claimId}`);
-      }
-      if (matches.length === 0) {
-        return this.finishWorktreeRelease(
-          prepared.taskId,
-          owner,
-          prepared.operationId,
-          prepared.claimId,
-          expectedSessionId,
-        );
-      }
-    }
-    let saved: LifecycleIssue | undefined;
-    await pool.release(prepared.repository, claimId, owner, async (release) => {
-      let released: ReleaseResult | undefined;
-      // Pool first, then store: renewal cannot return while deletion is in flight.
-      saved = await this.deps.store.mutate(taskId, owner, async (issue) => {
-        const latest = this.writableLifecycle(issue);
-        requireResourceOwnerSession(taskId, latest, expectedSessionId);
-        const resource = latest.resources.find(
-          (candidate) => candidate.claimId === claimId,
-        );
-        if (
-          resource?.cleanupState !== "release_pending" ||
-          resource.operationId !== prepared.operationId
-        ) {
-          throw new Error(
-            `worktree release reservation changed for claim ${claimId}`,
-          );
-        }
-        released = await release();
-        if (!released.released)
-          throw new Error(`worktree release refused for claim ${claimId}`);
-        const next = completeWorktreeRelease(latest, {
-          operationId: prepared.operationId,
-          claimId,
-          now: this.nowIso(),
-        });
-        return this.mutation(
-          issue,
-          `${prepared.operationId}:released`,
-          issue.status,
-          next,
-        );
-      });
-      return released!;
-    });
-    if (saved === undefined)
-      throw new Error(
-        `pool did not apply the release transaction for claim ${claimId}`,
-      );
-    return saved;
-  }
-
   async activeTasksForSession(sessionId: string): Promise<LifecycleIssue[]> {
     if (this.deps.lifecycleWriteVersion === 2) {
       const owned = await this.ownedTasksForSession(sessionId);
@@ -1529,250 +931,6 @@ export class TaskLifecycleService {
 
   async hasActiveTask(sessionId: string): Promise<boolean> {
     return (await this.activeTasksForSession(sessionId)).length > 0;
-  }
-
-  async associatedTasksForClaim(claimId: string): Promise<LifecycleIssue[]> {
-    const issues = await this.deps.store.list("all");
-    for (const issue of issues) {
-      if (
-        issue.lifecycle === null &&
-        Object.hasOwn(issue.metadata, "piLifecycle")
-      )
-        throw new Error(
-          `task ${issue.id} has invalid or unsupported piLifecycle metadata; resource associations are unavailable`,
-        );
-    }
-    return issues
-      .filter((issue) =>
-        issue.lifecycle?.resources.some(
-          (resource) => resource.claimId === claimId,
-        ),
-      )
-      .sort((left, right) => left.id.localeCompare(right.id));
-  }
-
-  async isClaimAssociated(claimId: string): Promise<boolean> {
-    return (await this.associatedTasksForClaim(claimId)).length > 0;
-  }
-
-  private async finalizeAcquireResult(
-    taskId: string,
-    owner: LockOwner,
-    operationId: string,
-    claimId: string,
-    acquired: AcquireResult,
-  ): Promise<LifecycleIssue> {
-    return this.finishWorktreeAcquire(
-      taskId,
-      owner,
-      operationId,
-      claimId,
-      acquired.path,
-      acquired.head,
-      acquireObservation(acquired),
-    );
-  }
-
-  private async finishWorktreeAcquire(
-    taskId: string,
-    owner: LockOwner,
-    operationId: string,
-    claimId: string,
-    path: string,
-    head: string,
-    observation: PoolWorktreeListing,
-    expectedSessionId: string = owner.sessionId,
-  ): Promise<LifecycleIssue> {
-    const now = this.nowIso();
-    return this.deps.store.mutate(taskId, owner, (issue) => {
-      const latest = this.writableLifecycle(issue);
-      requireResourceOwnerSession(taskId, latest, expectedSessionId);
-      const completed = latest.resources.find(
-        (resource) =>
-          resource.claimId === claimId &&
-          resource.operationId === operationId &&
-          resource.cleanupState === "active",
-      );
-      if (completed) {
-        assertValidAssociation(completed, observation);
-        return null;
-      }
-      const next = completeWorktreeAcquire(latest, {
-        operationId,
-        claimId,
-        path,
-        head,
-        now,
-        observation,
-      });
-      return this.mutation(issue, `${operationId}:active`, issue.status, next);
-    });
-  }
-
-  private async finishWorktreeRelease(
-    taskId: string,
-    owner: LockOwner,
-    operationId: string,
-    claimId: string,
-    expectedSessionId: string = owner.sessionId,
-  ): Promise<LifecycleIssue> {
-    const now = this.nowIso();
-    return this.deps.store.mutate(taskId, owner, (issue) => {
-      const latest = this.writableLifecycle(issue);
-      requireResourceOwnerSession(taskId, latest, expectedSessionId);
-      const next = completeWorktreeRelease(latest, {
-        operationId,
-        claimId,
-        now,
-      });
-      return this.mutation(
-        issue,
-        `${operationId}:released`,
-        issue.status,
-        next,
-      );
-    });
-  }
-
-  private async reconcileWorktreeResources(
-    taskId: string,
-    issue: LifecycleIssue,
-    lifecycle: LifecycleMetadata,
-    owner: LockOwner,
-    resources: readonly WorktreeResource[] = lifecycle.resources,
-  ): Promise<LifecycleIssue> {
-    const pending = resources.filter(
-      (resource) =>
-        resource.cleanupState === "acquiring" ||
-        resource.cleanupState === "release_pending",
-    );
-    if (pending.length === 0) return issue;
-
-    const pool = this.requirePool();
-    const expectedOwner = ownerOf(lifecycle);
-    const expectedSessionId = expectedOwner?.sessionId;
-    if (expectedSessionId === undefined) {
-      throw new Error(`task ${taskId} is not actively owned`);
-    }
-    let current = issue;
-    for (const resource of pending) {
-      if (resource.cleanupState === "release_pending") {
-        current = await pool.withClaimObservation(
-          resource.repository,
-          resource.claimId,
-          owner,
-          async (observe) => {
-            // Keep the pool lock through persistence, but not the shared task lock during Git inspection.
-            const matches = await observe();
-            return this.deps.store.mutate(taskId, owner, (issue) => {
-              const latest = issue.lifecycle;
-              if (
-                latest === null ||
-                (latest.version === 1 &&
-                  (latest.phase !== "active" || latest.execution === null)) ||
-                (latest.version === 2 && latest.owner === null)
-              )
-                return null;
-              const actualOwner = ownerOf(latest);
-              if (
-                actualOwner?.sessionId !== expectedSessionId ||
-                actualOwner?.claimedAt !== expectedOwner!.claimedAt
-              )
-                return null;
-              const pending = latest.resources.find(
-                (candidate) => candidate.claimId === resource.claimId,
-              );
-              if (
-                pending?.cleanupState !== "release_pending" ||
-                !isDeepStrictEqual(pending, resource)
-              )
-                return null;
-              if (matches.length > 1)
-                throw new WorktreeAssociationError(
-                  "ambiguous",
-                  resource.claimId,
-                );
-              const now = this.nowIso();
-              if (matches.length === 0) {
-                const next = completeWorktreeRelease(latest, {
-                  operationId: pending.operationId,
-                  claimId: pending.claimId,
-                  now,
-                });
-                return this.mutation(
-                  issue,
-                  `${pending.operationId}:released`,
-                  issue.status,
-                  next,
-                );
-              }
-              assertValidAssociation(pending, matches[0]);
-              if (!isExecutionRelease(latest, pending)) return null;
-              const next = cancelExecutionRelease(latest, pending, now);
-              return this.mutation(
-                issue,
-                `${pending.operationId}:active`,
-                issue.status,
-                next,
-              );
-            });
-          },
-        );
-        continue;
-      }
-      const matches = await exactClaimMatches(
-        pool,
-        resource.repository,
-        resource.claimId,
-      );
-      if (matches.length !== 1) {
-        throw new Error(
-          `${matches.length === 0 ? "missing" : "ambiguous"} worktree association for claim ${resource.claimId}`,
-        );
-      }
-      assertValidAssociation(resource, matches[0]);
-      current = await this.finishWorktreeAcquire(
-        taskId,
-        owner,
-        resource.operationId,
-        resource.claimId,
-        matches[0].path,
-        matches[0].head!,
-        matches[0],
-        expectedSessionId,
-      );
-    }
-    return current;
-  }
-
-  private async assertHealthyAssociations(
-    lifecycle: LifecycleMetadata,
-    pool: TaskLifecyclePoolPort,
-    ignoredClaimId?: string,
-  ): Promise<void> {
-    for (const resource of lifecycle.resources) {
-      if (
-        resource.cleanupState === "released" ||
-        resource.claimId === ignoredClaimId
-      ) {
-        continue;
-      }
-      if (resource.cleanupState !== "active") {
-        throw new WorktreeAssociationError("pending", resource.claimId);
-      }
-      const matches = await exactClaimMatches(
-        pool,
-        resource.repository,
-        resource.claimId,
-      );
-      if (matches.length !== 1) {
-        throw new WorktreeAssociationError(
-          matches.length === 0 ? "missing" : "ambiguous",
-          resource.claimId,
-        );
-      }
-      assertValidAssociation(resource, matches[0]);
-    }
   }
 
   private renewExecution(
@@ -1844,34 +1002,9 @@ export class TaskLifecycleService {
     return lifecycle;
   }
 
-  private requirePool(): TaskLifecyclePoolPort {
-    if (this.deps.pool === undefined) {
-      throw new Error("task worktree operation requires a configured pool");
-    }
-    return this.deps.pool;
-  }
-
   private nowIso(): string {
     return new Date(this.deps.now()).toISOString();
   }
-}
-
-function requireReleasedWorktrees(
-  taskId: string,
-  lifecycle: LifecycleMetadataV1,
-  tool: "task_wait" | "task_defer" | "task_close",
-): void {
-  const resource = lifecycle.resources.find(
-    (item) => item.cleanupState !== "released",
-  );
-  if (resource === undefined) return;
-  const release = JSON.stringify({
-    repository: resource.repository.slice(0, 256),
-    claimId: resource.claimId.slice(0, 128),
-  });
-  throw new Error(
-    `${tool} cannot transition task ${safeIdentifier(taskId)}: worktree ${safeIdentifier(resource.claimId)} is ${resource.cleanupState}. Release it first with worktree_release(${release}), then retry ${tool}. Reconcile an interrupted acquisition before release; if release already completed, run task_reconcile to refresh the task record.`,
-  );
 }
 
 function hasUnresolvedCondition(issue: LifecycleIssue): boolean {
@@ -1902,44 +1035,6 @@ function requireManaged(issue: LifecycleIssue): LifecycleMetadataV1 {
   return issue.lifecycle;
 }
 
-function isExecutionRelease(
-  lifecycle: LifecycleMetadata,
-  resource: WorktreeResource,
-): boolean {
-  if (lifecycle.version !== 1) return false;
-  const execution = lifecycle.execution;
-  return (
-    lifecycle.phase === "active" &&
-    execution !== null &&
-    resource.cleanupState === "release_pending" &&
-    resource.operationId.startsWith(
-      `execution-interrupted:${execution.sessionId}:`,
-    ) &&
-    resource.operationId.endsWith(`:release:${resource.claimId}`)
-  );
-}
-
-function cancelExecutionRelease<T extends LifecycleMetadata>(
-  lifecycle: T,
-  resource: WorktreeResource,
-  now: string,
-): T {
-  if (!isExecutionRelease(lifecycle, resource)) return lifecycle;
-  return recordCheckObservation(
-    {
-      ...lifecycle,
-      resources: lifecycle.resources.map((candidate) =>
-        candidate.claimId === resource.claimId
-          ? { ...candidate, cleanupState: "active" }
-          : candidate,
-      ),
-    },
-    `${resource.operationId}:active`,
-    now,
-    "execution_cleanup_cancelled",
-  );
-}
-
 function requireCurrentOwner(
   taskId: string,
   lifecycle: LifecycleMetadata,
@@ -1963,19 +1058,6 @@ function requireCurrentOwnerSession(
     );
 }
 
-function requireResourceOwnerSession(
-  taskId: string,
-  lifecycle: LifecycleMetadata,
-  expectedSessionId: string,
-): void {
-  if (lifecycle.version === 1)
-    return requireCurrentOwnerSession(taskId, lifecycle, expectedSessionId);
-  const current = ownerOf(lifecycle);
-  if (current?.sessionId !== expectedSessionId)
-    throw new Error(
-      `task ${taskId} is not owned by session ${expectedSessionId}`,
-    );
-}
 function finishActiveWaiting(
   lifecycle: LifecycleMetadataV1,
   operationId: string,
@@ -2059,75 +1141,6 @@ function recordCheckObservation<T extends LifecycleMetadata>(
   };
 }
 
-function acquireObservation(acquired: AcquireResult): PoolWorktreeListing {
-  return {
-    claimId: acquired.claimId,
-    path: acquired.path,
-    state: "active",
-    branch: acquired.branch,
-    currentBranch: `refs/heads/${acquired.branch}`,
-    head: acquired.head,
-    clean: true,
-    branchProtectsHead: true,
-    evidence: {
-      pathExists: true,
-      registered: true,
-      nativeClaimMatches: true,
-    },
-  };
-}
-
-function pathIdFromManagedPath(path: string, claimId: string): string {
-  const prefix = "worktree-";
-  const name = basename(path);
-  if (!name.startsWith(prefix) || name.length === prefix.length) {
-    throw new Error(`invalid managed path for claim ${claimId}`);
-  }
-  return name.slice(prefix.length);
-}
-
-async function exactClaimMatches(
-  pool: TaskLifecyclePoolPort,
-  repository: string,
-  claimId: string,
-): Promise<PoolWorktreeListing[]> {
-  const listing = await pool.list(repository);
-  return listing.repositories
-    .flatMap((candidate) => candidate.worktrees)
-    .filter((worktree) => worktree.claimId === claimId);
-}
-
-function assertValidAssociation(
-  resource: WorktreeResource,
-  listing: PoolWorktreeListing,
-): void {
-  const fullBranch = resource.branch.startsWith("refs/heads/")
-    ? resource.branch
-    : `refs/heads/${resource.branch}`;
-  const branch = listing.branch?.startsWith("refs/heads/")
-    ? listing.branch
-    : listing.branch === undefined
-      ? undefined
-      : `refs/heads/${listing.branch}`;
-  const currentBranch = listing.currentBranch?.startsWith("refs/heads/")
-    ? listing.currentBranch
-    : listing.currentBranch === null
-      ? null
-      : `refs/heads/${listing.currentBranch}`;
-  const valid =
-    branch === fullBranch &&
-    currentBranch === fullBranch &&
-    listing.head !== null &&
-    listing.branchProtectsHead === true &&
-    listing.evidence.pathExists === true &&
-    listing.evidence.registered === true &&
-    listing.evidence.nativeClaimMatches === true &&
-    (resource.path === null || resource.path === listing.path);
-  if (!valid) {
-    throw new WorktreeAssociationError("contradictory", resource.claimId);
-  }
-}
-
 function normalizeLabels(labels: readonly string[]): string[] {
   const normalized = labels.map((label) => label.trim());
   const empty = normalized.find((label) => label.length === 0);
@@ -2135,16 +1148,6 @@ function normalizeLabels(labels: readonly string[]): string[] {
     throw new Error("task labels must not be empty");
   }
   return [...new Set(normalized)];
-}
-
-function safeIdentifier(value: string): string {
-  return value.slice(0, 128).replace(/[^A-Za-z0-9._:-]/g, "?");
-}
-
-function sameBranch(left: string, right: string): boolean {
-  const canonical = (branch: string) =>
-    branch.startsWith("refs/heads/") ? branch : `refs/heads/${branch}`;
-  return canonical(left) === canonical(right);
 }
 
 function recordOperation<T extends LifecycleMetadata>(
@@ -2194,5 +1197,3 @@ function unchangedMutation(
   }
   return { operationId, status: issue.status, lifecycle };
 }
-
-export type { WorktreeResource };

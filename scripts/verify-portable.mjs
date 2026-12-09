@@ -73,9 +73,7 @@ const approvedMetricKeys = new Set(["totalTokens"]);
 const approvedCredentialIdentifiersByPath = new Map([
   ["extensions/shared/shell-command.ts", new Set(["tokens"])],
 ]);
-const approvedPrivateLocationPaths = new Set([
-  "extensions/worktree-pool/config.json",
-]);
+const approvedPrivateLocationPaths = new Set([]);
 const placeholderValues = new Set([
   "placeholder",
   "redacted",

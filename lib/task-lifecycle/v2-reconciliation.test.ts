@@ -286,24 +286,32 @@ test("a fulfilled current pause may close and retain responsibility", () => {
   assert.equal(result.state.disposition?.kind, "completed");
 });
 
-test("success with retained worktrees is persisted as ready for explicit cleanup", () => {
-  const original = prState({ resources: [resource()] });
-  original.activeCheck!.onSatisfied = "close";
-  const blocked = pause(original);
-  const result = applyConditionObservationV2(
-    blocked,
-    prepare(blocked),
-    merged,
-    LATER,
+for (const cleanupState of [
+  "active",
+  "acquiring",
+  "release_pending",
+  "needs_attention",
+] as const) {
+  test(
+    "auto-close is not blocked by a legacy " +
+      cleanupState +
+      " worktree resource",
+    () => {
+      const original = prState({ resources: [resource({ cleanupState })] });
+      original.activeCheck!.onSatisfied = "close";
+      const blocked = pause(original);
+      const result = applyConditionObservationV2(
+        blocked,
+        prepare(blocked),
+        merged,
+        LATER,
+      );
+      assert.equal(result.transition, "closed");
+      assert.equal(result.state.phase, "done");
+      assert.deepEqual(result.state.resources, original.resources);
+    },
   );
-  assert.equal(result.transition, "cleanup_required");
-  assert.equal(result.state.phase, "actionable");
-  assert.equal(result.state.pause, null);
-  assert.equal(result.state.activeCheck?.state, "satisfied");
-  assert.equal(result.state.activeCheck?.nextCheckAt, null);
-  assert.deepEqual(result.state.resources, original.resources);
-  assert.deepEqual(result.state.owner, OWNER);
-});
+}
 
 test("replacement criteria reject old results without changing any state", () => {
   const original = pause(prState());

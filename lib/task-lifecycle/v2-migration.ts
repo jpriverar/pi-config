@@ -103,7 +103,6 @@ export function planLifecycleV2Migration(
       "duplicate issue IDs make the migration snapshot ambiguous",
     );
   const owners = new Map<string, string>();
-  const resources = new Map<string, string>();
   const classified = new Set<string>();
   for (const row of rows) {
     try {
@@ -140,25 +139,6 @@ export function planLifecycleV2Migration(
             `session ${owner.sessionId} owns multiple tasks: ${previous}, ${row.id}`,
           );
         owners.set(owner.sessionId, row.id);
-      }
-      for (const resource of lifecycle.resources) {
-        if (resource.cleanupState === "released") continue;
-        if (resource.cleanupState !== "active")
-          throw new Error(
-            `resource ${resource.id} is ${resource.cleanupState}; reconcile it before conversion`,
-          );
-        for (const identity of [
-          `claim:${resource.claimId}`,
-          `slot:${resource.pathId}`,
-          `path:${resource.path}`,
-        ]) {
-          const previous = resources.get(identity);
-          if (previous !== undefined)
-            throw new Error(
-              `resource identity ${identity} is shared by ${previous} and ${row.id}`,
-            );
-          resources.set(identity, row.id);
-        }
       }
       if (lifecycle.version === 2) {
         validateLifecycleV2(lifecycle, { ...row, dependencies, lifecycle });

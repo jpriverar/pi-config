@@ -1,7 +1,6 @@
 # Claude task lifecycle
 
-A local stdio MCP plugin over the existing Beads lifecycle, catalog and managed
-worktree services. Pi remains native. Both clients share task data and the
+A local stdio MCP plugin over the existing Beads lifecycle and catalog services. Pi remains native. Both clients share task data and the
 existing Work Management reconciliation daemon; this plugin starts no daemon and
 performs no schema migration.
 
@@ -25,12 +24,11 @@ Configure `~/.config/claude-tasks/config.json` before enabling the plugin:
   "version": 1,
   "store": "/absolute/path/to/beads/.beads",
   "lifecycleConfigPath": "/absolute/path/to/pi-config/extensions/task-lifecycle/config.json",
-  "poolConfigPath": "/absolute/path/to/pi-config/extensions/worktree-pool/config.json",
   "stateDirectory": "/absolute/private/path/to/claude-task-state"
 }
 ```
 
-Use the **same selected policy and pool configuration as Pi**. Do not switch the
+Use the **same selected policy as Pi**. Do not switch the
 writer version or migrate task records as part of installation. `CLAUDE_TASKS_CONFIG`
 can point to another explicit configuration file. A live policy change requires
 reconnecting the MCP server: mismatched hook/server policies refuse calls.
@@ -93,7 +91,7 @@ not from tool arguments, cwd, PID, or whichever task was last viewed. Resuming t
 same conversation retains ownership. A new conversation cannot inherit it: use
 explicit safe release and claim. Ending Claude clears display metadata, **not
 ownership**. Subagents may inspect tasks but cannot mutate parent lifecycle,
-catalog or worktree state.
+or catalog state.
 
 ## Context and Herdr
 

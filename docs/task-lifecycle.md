@@ -1,7 +1,7 @@
 # Task lifecycle
 
-**Writer version:** lifecycle writes still default to v1. The transition and
-resource-hook procedures on this page describe that legacy mode unless stated
+**Writer version:** lifecycle writes still default to v1. The transition
+procedures on this page describe that legacy mode unless stated
 otherwise. For the opt-in ownership/condition/pause model and block/resume/release
 API, read [Durable ownership: lifecycle v2](task-lifecycle-v2.md). Readers and
 displays understand both schemas; enabling a writer never converts records.
@@ -9,12 +9,10 @@ Do not confuse lifecycle v2 with the independent catalog or WM configuration
 versions described below.
 
 The task-lifecycle extension keeps one Beads task aligned with one goal while
-tracking active Pi ownership, durable artifacts, external checks, and temporary
-worktrees separately. It is the sole task-domain extension: it owns lifecycle
+tracking active Pi ownership, durable artifacts, and external checks separately. It is the sole task-domain extension: it owns lifecycle
 mutation and enforcement, the visible startup table, scoped hidden task context,
 and post-compaction context reinjection. A task can produce any number of
-branches, commits, pull requests, documents, dashboards, deployments, reports,
-and worktrees.
+branches, commits, pull requests, documents, dashboards, deployments, and reports.
 
 Task metadata is untrusted data. Lifecycle fields describe state; they are not
 instructions to execute commands or trust referenced content.
@@ -69,14 +67,11 @@ The lifecycle extension enforces these initial pre-dispatch rules:
   and `task_update` when changing description/next_step must name the session's
   attached task in their structured `taskId` argument; content updates also
   revalidate active ownership inside the store lock;
-- ordinary `worktree_pool acquire` requires exactly one attached Active task;
-- `worktree_pool release` requires matching ownership when its claim is
-  lifecycle-associated, while unassociated legacy release remains available;
 - `task_claim` may establish attachment or retry the attached task, but it
   cannot switch the session directly to another task while ownership remains
   Active;
 - management operations `task_create` and label-only `task_update`, plus
-  unknown tools, reads, Bash, pool `list` and `repair`, `task_reopen`, and
+  unknown tools, reads, Bash, `task_reopen`, and
   `task_reconcile`, remain unprotected.
 
 The guard never searches prompts, shell commands, or arbitrary text for task
@@ -85,9 +80,7 @@ cannot be read, without exposing raw task content or command output.
 
 Version 1 protects only the parent subagent launch boundary. It does not pass
 task identity or lifecycle authority to children, observe child tool calls, or
-automatically attach child outputs. Ordinary parent-session worktree operations
-are the narrow exception: lifecycle hooks associate and finalize their temporary
-resources automatically. Claim a task and launch delegated execution in
+automatically attach child outputs. Claim a task and launch delegated execution in
 separate turns; parallel claim and launch calls are not transactional.
 
 Recovery is explicit:
@@ -180,10 +173,10 @@ retrying a transition whose response was lost. `task_create`, `task_update`, and
 append-only `task_log` are direct store operations rather than idempotent
 transitions.
 
-The normal resource flow is:
+The normal flow is:
 
 ```text
-task_claim -> worktree_pool acquire -> worktree_pool release -> task_wait/task_defer/task_close
+task_claim -> task_wait/task_defer/task_close
 ```
 
 ### `task_create`
@@ -262,7 +255,7 @@ check authority. A managed Waiting task retains its native dependency or
 typed-check condition while becoming Active. Re-claiming an Active task already
 owned by the current session refreshes activity metadata, including after the
 legacy expiry timestamp or a failed explicit release. It preserves the owner, original claim timestamp, retained conditions,
-artifacts, and resource history; it does not inspect or repair worktrees.
+artifacts, and legacy resource history.
 Same-timestamp retries do not write again. Another execution owner blocks the
 claim, even if that owner's legacy expiry timestamp passed or the operation ID was previously used.
 
@@ -303,17 +296,15 @@ Successful direct Bash `git commit`, `git push`, and `gh pr create` commands
 trigger post-command observation. The command is only a trigger: argv-only
 `git` or `gh` queries verify the repository, ref, commit, or pull request from
 post-command state before anything is persisted. Observation associates facts
-with the one Active task owned by the current session, regardless of whether
-the command ran in a lifecycle-managed worktree or in the task's usual
-repository.
+with the one Active task owned by the current session, regardless of which
+repository or worktree the command ran in.
 
 The observer stores only objective branch, commit, and pull-request facts.
 Branches and commits use deterministic repository-qualified IDs and `git://`
 URIs; pull requests use their canonical GitHub URL. Compatibility fields are
 fixed to role `evidence`, no source relationships, and no supersession. The
 lifecycle service adds the observation timestamp and producing session. A
-repeat observation deduplicates by canonical `(kind, uri)` identity, including
-a branch already recorded by worktree acquisition.
+repeat observation deduplicates by canonical `(kind, uri)` identity,.
 
 Observation is passive bookkeeping. It never blocks, rewrites, or replaces a
 Bash result. Ambiguous ownership emits only a curated skip warning. Adapter or
@@ -381,19 +372,15 @@ condition fulfills the entire agreed finish line.
 A dependency wait requires `blockerIds` and forbids `check`. A check wait
 requires one complete check and forbids `blockerIds`. If Active work already
 retains an unresolved condition, omit `kind`, `blockerIds`, and `check` to return
-to that existing Waiting condition. All associated worktrees must already be
-released with `worktree_pool`. Otherwise the tool refuses without adding blockers,
-changing the condition, or releasing ownership. The error identifies the repository
-and claim and gives the exact release call. Native dependency writes and the
-resource/ownership precondition share the existing store mutation lock.
+to that existing Waiting condition. Native dependency writes and the
+ownership precondition share the existing store mutation lock. Legacy worktree
+`resources` entries on old records never block the wait.
 
 ### `task_defer`
 
 Required: `taskId` and non-empty `reason`. Optional: `operationId`.
 
-Moves the Active task to Deferred and clears execution ownership only after all
-associated worktrees have been explicitly released. It never performs cleanup.
-An unreleased resource leaves the task unchanged and returns release guidance.
+Moves the Active task to Deferred and clears execution ownership.
 
 ### `task_reconcile`
 
@@ -422,7 +409,7 @@ or incompatible service reports setup/status guidance without running local
 reconciliation. Task/check validation errors do not suggest
 installing or starting the daemon. `manual_check_required` means the task has
 no applicable manual check; omit `manualOutcome` and its fingerprint when
-requesting ordinary resource reconciliation. `/task-reconciler status` is read-only. The same
+requesting ordinary reconciliation. `/task-reconciler status` is read-only. The same
 command accepts explicit `install`, `start`, `stop`, `update`, `update --rollback`,
 and `uninstall`; no command is run on startup or reload. See the
 [opt-in installation and cutover guide](../README.md#optional-task-reconciliation-daemon).
@@ -430,20 +417,6 @@ and `uninstall`; no command is run on startup or reload. See the
 administration uses `~/.pi/task-reconciler/config.json` and clients prefer the
 installed snapshot for their canonical Beads store.
 
-Reconciliation observes pending worktree operations before native dependencies
-and due checks. It never deletes checkouts or expires task ownership. One exact
-valid acquisition is finalized; a release whose exact claim disappeared is
-finalized. Historical expiry/shutdown release reservations are obsolete regardless
-of their timestamp. They are cancelled only when the exact claim still has valid
-native ownership/branch evidence. Normal acquisition preflight also resolves
-these obsolete intents without requiring a repair tool or activity renewal.
-
-Observation and persistence hold the pool lock before the store lock, so stale
-evidence cannot restore a deleted checkout. An explicit release receives its own
-operation identity. If its claim is still present and valid, reconciliation leaves
-it pending without retrying deletion or reporting that alone as a failure.
-Missing acquisitions and ambiguous or contradictory evidence remain errors.
-Pool repair is inspection/recovery of pool metadata, not deletion permission.
 Manual checks never infer success; they require an explicit terminal outcome.
 
 ### `task_close`
@@ -466,9 +439,7 @@ fulfill agreed deployment validation or final communication.
 
 `completed` is rejected while a dependency or typed-check condition remains
 unresolved. `cancelled` and `superseded` may explicitly abandon those
-conditions. Close requires every associated worktree to have been explicitly
-released; it refuses otherwise without changing the task. Automatic closure on a
-satisfied check obeys the same resource invariant and never deletes a checkout.
+conditions. Legacy worktree `resources` entries never block close or automatic closure.
 
 ### `task_reopen`
 
@@ -483,62 +454,13 @@ claiming the task. It returns the task to Waiting when native blockers remain,
 otherwise to Actionable. Use this to resume deliberately parked work; do not
 change only the native status with `bd update`.
 
-### `worktree_pool acquire` and `release`
+## Worktrees and legacy resources
 
-Use the ordinary pool tool after `task_claim`:
-
-```text
-worktree_pool acquire(repository, branch, startPoint?)
-worktree_pool release(repository, claimId, force?)
-```
-
-Normal release supports clean initialized and deinitialized submodules. It
-reports tracked changes, non-ignored untracked files, and submodule commits or
-stashes not reachable from local remote-tracking refs, without deleting them.
-Status checks override submodule-ignore and untracked-file display settings.
-No fetch or backup is performed; dangling objects/reflogs are not an archive.
-Ignored files are disposable in either release mode, as with ordinary Git
-worktree removal. The parent repository's branches and shared Git data remain.
-
-Use `force: true` only to intentionally discard local work within the approved
-task. It removes those files and worktree-local submodule Git data, without a
-second terminal prompt. It never bypasses managed-path, repository, claim, or
-task-ownership checks. Submodule Git data outside the worktree's ownership, or
-used by another checkout outside it, remains protected even with force.
-A refusal never automatically retries with force, and the flag is not persisted
-as permission for later calls. No background cleanup is introduced.
-
-Before acquisition, the lifecycle hook verifies that the session owns exactly
-one Active task and performs a read-only check of its existing worktree
-associations. Pending, missing, ambiguous, or contradictory resources reject
-the request before pool allocation. The hook remembers the task and request
-in process by `toolCallId`; it does not alter the tool input. The task-agnostic pool generates its ordinary
-claim and path identities. A successful validated `tool_result` records the
-Active resource and durable branch artifact on the remembered task. A failed
-tool call records no resource.
-
-For an associated release, the hook verifies the session owns the same Active
-task, persists `release_pending`, and finalizes after a successful pool receipt.
-Unassociated legacy claims may still be released without task ownership.
-Failures remain pending for explicit `task_reconcile`, pool repair, or retry.
-
-## Artifact and resource identity
-
-Branches use `git://<repository>/refs/heads/<branch>` identities. Pull requests
-use canonical HTTPS URLs. Artifacts survive worktree release and task closure.
-
-A worktree is a temporary resource correlated by all of:
-
-- task lifecycle resource ID;
-- repository and full branch;
-- opaque pool claim ID;
-- pool path ID derived from the managed path;
-- acquisition operation ID.
-
-Multiple distinct healthy or currently dirty worktrees may support one Active
-task. Duplicate repository/full-branch pairs are rejected. Pending,
-contradictory, missing, malformed, or ambiguous associations block another
-acquisition until explicitly reconciled.
+Use `git dd worktree-pool` via Bash for worktrees. Branches use
+`git://<repository>/refs/heads/<branch>` identities and pull requests use
+canonical HTTPS URLs. Records written by the removed worktree pool may still
+carry a `resources` array; it is decoded for shape, preserved, and otherwise
+ignored, so it never blocks reads, close, defer, wait, handoff or auto-close.
 
 ## Checks and reconciliation
 
@@ -552,8 +474,7 @@ human input and are never automatically polled. Omit `predicate.reviewAt` when
 no reminder was requested; if supplied, it must be an RFC3339 timestamp. Existing
 Pi notices evaluate this optional reminder during work-state refreshes. Becoming
 overdue does not satisfy the manual condition. New manual waits have
-`nextCheckAt: null`; legacy polling deadlines do not make them eligible. Resource
-cleanup still reconciles independently of a retained manual wait.
+`nextCheckAt: null`; legacy polling deadlines do not make them eligible.
 
 New check inputs validate required time predicates and explicitly supplied manual
 reminders before entering Waiting. Legacy records remain readable for inspection
@@ -587,68 +508,17 @@ Activity events rate-limit metadata writes. Inactivity, sleep, reload, quit,
 new/resumed/forked sessions, and restarts do not relinquish task ownership or
 initiate cleanup. Resume the original Pi session to continue its task; another
 session cannot take over just because activity stopped. Explicit wait, defer, or
-close transitions relinquish ownership after the agent releases each worktree.
+close transitions relinquish ownership.
 
 The v1 `expiresAt` field and `executionTimeoutMs` configuration remain readable
 and are maintained for compatibility. They do not authorize deletion or owner
 replacement and are not daemon scheduling deadlines. Historical
 `execution_interrupted` events remain readable; no new ones are generated.
-The internal `TaskLifecycleService.releaseWorktree` transaction holds the pool
-lock before the store mutation lock through removal and persistence; claim
-renewal waits for that transaction. The public `worktree_pool release` tool has
-separate lifecycle prepare, pool removal, and lifecycle finalize steps. Its pool
-removal does not hold the task-store lock, so same-owner claim/activity metadata
-may be refreshed while removal is in progress. That refresh is not evidence that
-the checkout is usable: the resource stays `release_pending` until finalization
-or reconciliation observes completed removal. Already released resources remain
-released.
-
-## Pool boundary and recovery
-
-The worktree-pool core and extension remain task-agnostic. Their public schema
-does not expose `claimId` or `pathId` inputs for acquisition, and lifecycle hooks
-do not inject private arguments. Pool `list`, `repair`, and unassociated legacy
-release remain available without attachment; ordinary acquisition does not.
-
-In v1, acquire correlation is process-local until a validated successful result
-records the generated claim. If Pi stops after pool allocation but before that result is
-finalized, use pool `list` or `repair` and explicit lifecycle reconciliation;
-automatic interrupted-acquire inference is deferred. Preflight reduces known
-failures but does not close the allocation-to-persistence crash/race window;
-post-allocation association validation still runs. Known association failures
-identify the obstructing claim without exposing raw store errors. If recording
-fails after allocation, the checkout is retained; do not acquire another copy
-as a recovery shortcut.
-
-V2 closes that acquisition reservation gap through the pool's generic versioned
-allocation hook: lifecycle policy durably reserves exact identities before Git
-allocation. The pool remains task-agnostic; no private IDs enter its public tool
-schema. See [v2 resource safety](task-lifecycle-v2.md#observation-and-resource-safety).
-
-Associated release still persists `release_pending` before pool mutation and
-reconciles exact safe evidence. Normal release inspects local work before
-changing the pool lease or unlocking, then rechecks before removal. For clean
-submodules, the pool uses Git's required `--force` removal option internally;
-this does not grant permission to discard local work. That requires the separate
-explicit `force: true` tool argument. A local-work refusal preserves the checkout
-and native owner and explains how to save the work or intentionally discard it.
-Explicit releases stay pending for explicit recovery; obsolete expiry releases
-can be cancelled by ordinary resource reconciliation without an owner renewal.
-
-If removal fails after unlock, the pool restores the original native claim only
-when the exact managed registration, branch, HEAD, and lack of another lock
-still match. Ordinary release also requires cleanliness before restoring the
-claim; an explicitly forced release may restore ownership of dirty content it
-was already authorized to discard. It retains the `removing` journal so an exact
-release retry can finish after the cause is resolved. A later call must opt into
-force again. Missing, unverifiable, changed-HEAD, or newly locked state is not
-relocked. This does not adopt or repair historical unlocked claims. Reconciliation
-never retries deletion; no background path gains forced-discard authority.
 
 ## Verification and migration
 
 Run the isolated end-to-end smoke test. It creates and removes only test-owned
-temporary Beads, Git, remote, and pool state:
+temporary Beads, Git, and remote state:
 
 ```sh
 npm run test:file -- tests/task-lifecycle-integration.test.ts
@@ -670,22 +540,20 @@ Alternate read-only stores can be selected explicitly:
 
 ```sh
 node scripts/report-lifecycle-migration.mjs \
-  --db /path/to/.beads \
-  --pool-config /path/to/worktree-pool.json
+  --db /path/to/.beads
 ```
 
 The report runs only Beads list/ready reads and Git worktree listings. It
 classifies legacy Actionable, dependency-Waiting, manually blocked, stale
-in-progress, deferred, done, and retained-resource candidates. It performs no
-Beads update/close, pool release, Git mutation, or GitHub mutation.
+in-progress, deferred, and done candidates. It performs no
+Beads update/close, Git mutation, or GitHub mutation.
 
-**Do not bulk-migrate tasks or release production worktrees without explicit
-operator approval.** Review malformed, dirty, pending, contradictory, missing,
-and ambiguous state individually.
+**Do not bulk-migrate tasks without explicit operator approval.** Review
+malformed, contradictory, missing, and ambiguous state individually.
 
 This repository is the sole implementation source. Any historical copy under a
 Datadog `experimental` checkout is non-authoritative and must not be edited as
-the lifecycle or worktree-pool implementation. Consumers should load this
+the lifecycle implementation. Consumers should load this
 package instead.
 
 ## Optional Datadog work items
