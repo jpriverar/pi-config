@@ -136,9 +136,12 @@ test("Herdr app publication clears labels when the task is released", async () =
 
 test("Herdr app publication is off outside herdr-core terminals and reports failures", async () => {
   assert.equal(createHerdrAppLabelSender({}), undefined);
-  const sender = createHerdrAppLabelSender({ HC_TERMINAL_ID: "t7" }, async () => {
-    throw new Error("hc unavailable");
-  });
+  const sender = createHerdrAppLabelSender(
+    { HC_TERMINAL_ID: "t7" },
+    async () => {
+      throw new Error("hc unavailable");
+    },
+  );
   assert.ok(sender);
   assert.equal(await sender(assigned, 3, new AbortController().signal), false);
 });
