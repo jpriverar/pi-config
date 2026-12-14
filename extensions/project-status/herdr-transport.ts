@@ -163,3 +163,47 @@ export function createHerdrMetadataSender(
     }
   };
 }
+
+const APP_LABEL_KEYS = [
+  "pi_task",
+  "pi_task_state",
+  "pi_task_phase",
+  "pi_task_status",
+  "pi_task_id",
+  "pi_project",
+  "pi_area",
+] as const;
+
+// The Herdr app has no pane metadata API; its mods read herdr-core terminal labels instead.
+export function createHerdrAppLabelSender(
+  environment: NodeJS.ProcessEnv,
+  run: Execute = execute,
+): MetadataSender | undefined {
+  const env = { ...environment };
+  const terminal = env.HC_TERMINAL_ID;
+  if (!terminal) return undefined;
+  const binary = env.HC_BIN_PATH || "hc";
+  return async (tokens, _sequence, signal) => {
+    if (signal.aborted) return false;
+    // An empty value removes the label; unassigned placeholders would read as tasks in the sidebar.
+    const assigned = tokens.pi_task_state === "assigned";
+    const labels = APP_LABEL_KEYS.map((key) => {
+      const value =
+        !assigned || tokens[key] === null ? "" : normalizeMetadata(tokens[key]);
+      return `${key}=${value}`;
+    });
+    try {
+      await run(binary, ["label", terminal, ...labels], {
+        env,
+        signal,
+        timeout: 1500,
+        maxBuffer: 64 * 1024,
+        killSignal: "SIGKILL",
+        encoding: "utf8",
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+}
