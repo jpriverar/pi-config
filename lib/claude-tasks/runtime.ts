@@ -15,6 +15,7 @@ import type { InvocationIdentity } from "./invocation.js";
 import { buildTaskContext } from "./context.js";
 import { createSessionDisplay, displaySequence } from "./display.js";
 import {
+  createHerdrAppLabelSender,
   createHerdrMetadataSender,
   type MetadataSender,
 } from "../../extensions/project-status/herdr-transport.js";
@@ -154,13 +155,16 @@ export async function createClaudeRuntime(
       agent: "claude",
       source: "jp:claude-tasks",
       taskOnly: true,
-    });
+    }) ??
+    createHerdrAppLabelSender(process.env);
   const sequence = displaySequence;
   const display = send
     ? createSessionDisplay(
         config.stateDirectory,
         displayTarget?.key ??
-          process.env.HERDR_SOCKET_PATH + "\0" + process.env.HERDR_PANE_ID,
+          (process.env.HERDR_PANE_ID
+            ? process.env.HERDR_SOCKET_PATH + "\0" + process.env.HERDR_PANE_ID
+            : "hc\0" + process.env.HC_TERMINAL_ID),
         startedAt,
         send,
         signal,
